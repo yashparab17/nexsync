@@ -5,7 +5,10 @@
 import { BlockNoteSchema, createStyleSpec, defaultBlockSpecs, defaultStyleSpecs } from "@blocknote/core";
 
 import { colorOf } from "@/lib/collabColor";
+import { parseHex } from "@/features/office/documents/lib/documentControls";
 import { pointsOf } from "@/features/office/documents/lib/documentFormat";
+import { isReference } from "@/features/office/documents/lib/documentReferences";
+import { equationMath } from "@/features/office/documents/lib/documentMath";
 import { lineFactor } from "@/features/office/documents/lib/fontMetrics";
 
 const fontSize = createStyleSpec(
@@ -114,16 +117,19 @@ const contentControl = createStyleSpec(
 		render: (value) => {
 			const dom = document.createElement("span");
 			dom.dataset.control = value;
-			dom.className = value.startsWith("eq|") ? "doc-equation" : "doc-control";
-			const title = value.split("|")[1] ?? "";
-			if (title && /^[0-9a-f]*$/i.test(title)) {
-				try {
-					dom.title = new TextDecoder().decode(Uint8Array.from(title.match(/../g) ?? [], (x) => Number.parseInt(x, 16)));
-				} catch {
-					// No tooltip
-				}
-			}
-			return { dom, contentDOM: dom };
+			// A citation or reference line is marked only to be found again, so it looks like the text around it.
+			const reference = isReference(value);
+			dom.className = value.startsWith("eq|") ? "doc-equation" : reference ? "doc-citation" : "doc-control";
+			const title = reference ? "" : (value.split("|")[1] ?? "");
+			const text = parseHex(title);
+			if (text) dom.title = text;
+			const math = value.startsWith("eq|") && text ? equationMath(text) : null;
+			if (!math) return { dom, contentDOM: dom };
+			const contentDOM = document.createElement("span");
+			dom.append(math, contentDOM);
+			// The drawing is not content, so the editor must not read it back.
+			const view = { dom, contentDOM, ignoreMutation: (m: { type: string; target: Node }) => m.type !== "selection" && !contentDOM.contains(m.target) };
+			return view;
 		},
 		toExternalHTML: (value) => {
 			const dom = document.createElement("span");
@@ -235,6 +241,8 @@ export const WORD_PROPS = {
 	// A picture's line goes on below it by its font's descent (points), as an inline picture's line does in Word
 	descent: { default: 0 },
 	styleId: { default: "" },
+	// Paragraph direction: "rtl", "ltr", or "" to follow the text (its first strong letter). Editor only: not yet written as w:bidi
+	direction: { default: "" },
 } as const;
 
 type Spec = { config: { propSchema: Record<string, unknown> } };

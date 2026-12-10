@@ -1,8 +1,9 @@
 // Documents: word-processor files (.docx, .odt, .rtf) of the workspace, opened as live shared documents. The file is where a document
 // starts and where a copy can go; while it is open, the shared copy is the document, and everyone with it open edits it together.
 
-import { save } from "@tauri-apps/plugin-dialog";
+import { open as pickFolder, save } from "@tauri-apps/plugin-dialog";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 
 import Loading from "@/components/Loading";
 import { EmptyState, Page } from "@/components/layout/Page";
@@ -19,6 +20,8 @@ import { useCollabDoc } from "@/hooks/useCollabDoc";
 import { useMyName } from "@/hooks/useMyName";
 import { isOfficeDocument } from "@/lib/editor/languages";
 import { officeExport, officeImport } from "@/features/office/lib/api";
+import { TEAM_PREFIX } from "@/features/office/documents/lib/teamTemplates";
+import { readWorkspaceBinaryFile, writeWorkspaceBinaryFile } from "@/lib/tauri";
 import { errorText, formatBytes } from "@/lib/utils";
 import { LAYOUT } from "@/lib/workspaceLayout";
 import { useCanComment } from "@/store/p2p/P2PContext";
@@ -44,7 +47,14 @@ export default function DocumentsPage() {
 	const files = useOfficeFiles({
 		kind: KIND,
 		manage: true,
-		make: (path, name, template) => officeExport(workspacePath, path, (DOC_TEMPLATES.find((t) => t.id === template) ?? DOC_TEMPLATES[0]).html, name, author),
+		make: async (path, name, template) => {
+			// A team template is a file in the workspace: the new document starts as a byte copy of it
+			if (template.startsWith(TEAM_PREFIX)) {
+				const root = workspacePath.replace(/[\\/]+$/, "");
+				return writeWorkspaceBinaryFile(workspacePath, path.slice(root.length + 1), await readWorkspaceBinaryFile(workspacePath, template.slice(TEAM_PREFIX.length)));
+			}
+			return officeExport(workspacePath, path, (DOC_TEMPLATES.find((t) => t.id === template) ?? DOC_TEMPLATES[0]).html, name, author);
+			},
 	});
 	const { selected, notice, isViewer, flash, load } = files;
 
@@ -72,6 +82,14 @@ export default function DocumentsPage() {
 		open();
 	}, [open]);
 
+	// `?find=` comes with `?open=` from workspace search; the open param clears the URL, so the words are kept here until used
+	const [params] = useSearchParams();
+	const [find, setFind] = useState<string | null>(null);
+	const findParam = params.get("find");
+	useEffect(() => {
+		if (findParam) setFind(findParam);
+	}, [findParam]);
+
 	const collab = useCollabDoc(workspacePath, state?.imported ? (selected ?? undefined) : undefined);
 	const title = state?.imported?.title ?? selected?.split("/").pop() ?? "";
 	const ext = selected?.split(".").pop()?.toLowerCase() ?? "";
@@ -80,7 +98,16 @@ export default function DocumentsPage() {
 		if (!selected) return;
 		try {
 			const base = (selected.split("/").pop() ?? "document").replace(/\.[^.]+$/, "");
-			const dest = await save({ title: "Save a copy", defaultPath: `${base}.${format}`, filters: [{ name: format.toUpperCase(), extensions: [format] }] });
+			// A snapshot is the .html export, into a folder chosen; it stays on this computer
+			const snapshot = format === "snapshot";
+			if (snapshot) format = "html";
+			let dest: string | null;
+			if (snapshot) {
+				const dir = await pickFolder({ title: "Publish snapshot to folder", directory: true });
+				dest = typeof dir === "string" ? `${dir.replace(/[\\/]+$/, "")}/${base}-snapshot.html` : null;
+			} else {
+				dest = await save({ title: "Save a copy", defaultPath: `${base}.${format}`, filters: [{ name: format.toUpperCase(), extensions: [format] }] });
+			}
 			if (!dest) return;
 			const size = await officeExport(workspacePath, dest, html, title, anonymous ? "" : author, layout, state?.imported?.sourceId, format === "docx" && ext !== "doc" ? password : null);
 			flash(true, `Saved a copy (${formatBytes(size)}).`);
@@ -145,16 +172,16 @@ export default function DocumentsPage() {
 						<Loading className="h-48" />
 					) : state.error ? (
 						<div className="m-6 max-w-md space-y-3 text-sm">
-							<Notice className="p-3">{state.error}</Notice>
+							<Notice id="document-open-error" className="p-3">{state.error}</Notice>
 							{state.password && (
-								<form
+								<form aria-label="Password for this document"
 									className="flex gap-2"
 									onSubmit={(e) => {
 										e.preventDefault();
 										open(password);
 									}}
 								>
-									<Input type="password" autoComplete="off" aria-label="Password" value={password} onChange={(e) => setPassword(e.target.value)} className="flex-1" />
+									<Input type="password" autoComplete="off" aria-label="Password" aria-invalid aria-describedby="document-open-error" value={password} onChange={(e) => setPassword(e.target.value)} className="flex-1" />
 									<Button type="submit" isDisabled={!password}>
 										Open
 									</Button>
@@ -182,6 +209,8 @@ export default function DocumentsPage() {
 							onSaveCopy={handlers.saveCopy}
 							onUpdateFile={handlers.updateFile}
 							onReload={handlers.reloadFile}
+							find={find}
+							onFindDone={() => setFind(null)}
 							notice={notice}
 						/>
 					) : (

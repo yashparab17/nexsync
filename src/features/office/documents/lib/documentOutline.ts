@@ -54,6 +54,6 @@ export function documentOutline(blocks: BlockLike[], extras: OutlineExtras = {})
 		links,
 		trackedChanges: extras.trackedChanges ?? [],
 		comments: extras.comments ?? [],
-		accessibility: accessibilityProblems(blocks),
+		accessibility: accessibilityProblems(blocks).map(({ fix: _fix, ...p }) => p),
 	};
 }

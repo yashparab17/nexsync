@@ -389,6 +389,17 @@ input[type="radio"]:disabled {
   cursor: not-allowed;
   opacity: 0.5;
 }
+/* A checklist's box stays square (BlockNote sizes it 12x24 for the native one) and shows the page under it,
+   so it is not a dark bar on white paper */
+.bn-block-content[data-content-type="checkListItem"] > div > input[type="checkbox"] {
+  width: 14px;
+  height: 14px;
+  margin-block: 0.3em;
+}
+.bn-block-content[data-content-type="checkListItem"] > div > input[type="checkbox"]:not(:checked) {
+  background: transparent;
+  border-color: color-mix(in oklch, currentColor 55%, transparent);
+}
 
 /* Native selects match the text fields */
 select {
@@ -650,6 +661,11 @@ select option:checked {
   background: transparent;
   /* Keeps a block's own margins inside its box, so the height measured for the page breaks counts them */
   display: flow-root;
+}
+/* [[Note]] links written in the text (Ctrl/Cmd+click opens one) */
+.doc-page .doc-wikilink {
+  color: var(--info);
+  text-decoration: underline;
 }
 /* A paragraph whose spacing comes from the file: the spacing is drawn on the block, so the editor's own is taken off */
 .doc-page .bn-block-content.nx-sp,
@@ -986,4 +1002,42 @@ select option:checked {
 /* An equation in a document: a serif italic, as maths is set */
 .doc-equation {
   font-family: "Cambria Math", "STIX Two Math", Cambria, "Times New Roman", serif;
+}
+
+/* A drawn equation keeps its text for the editor, out of sight until the caret is in it */
+.doc-equation > math {
+  font-style: normal;
+}
+.doc-equation:has(> math):not(:has(.doc-eq-editing)) > [data-editable] {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.doc-equation:has(.doc-eq-editing) > math {
+  display: none;
+}
+
+/* Paragraph direction: text in Arabic or Hebrew runs right to left by itself (the first strong letter decides, as dir="auto"); a
+   paragraph given a direction keeps it, and an unaligned right-to-left paragraph sits at the right edge */
+.doc-page .bn-block-content .bn-inline-content {
+  unicode-bidi: plaintext;
+}
+/* A left-aligned block (BlockNote leaves out data-text-alignment for it) sits in a flex row, so its paragraph is only as wide as its
+   text and "start" has no room to put an RTL line at the right: let it fill the row */
+.doc-page .bn-block-content:not([data-text-alignment]) > .bn-inline-content {
+  flex: 1 1 auto;
+}
+.doc-page .bn-block-content[data-direction="rtl"] .bn-inline-content {
+  direction: rtl;
+  unicode-bidi: isolate;
+}
+.doc-page .bn-block-content[data-direction="ltr"] .bn-inline-content {
+  direction: ltr;
+  unicode-bidi: isolate;
+}
+.doc-page .bn-block-content[data-direction="rtl"][data-text-alignment="left"] .bn-inline-content {
+  text-align: right;
 }

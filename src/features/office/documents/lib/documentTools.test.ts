@@ -1,6 +1,9 @@
+import { Schema } from "@tiptap/pm/model";
+import { EditorState, TextSelection, type Transaction } from "@tiptap/pm/state";
+import type { EditorView } from "@tiptap/pm/view";
 import { describe, expect, it } from "vitest";
 
-import { autoCorrect, autoCorrectOn, setAutoCorrect, forFile, nextCaption, smartQuote, sortTable, tocBlocks } from "@/features/office/documents/lib/documentTools";
+import { autoCorrect, autoCorrectOn, setAutoCorrect, forFile, nextCaption, smartQuote, smartQuotesPlugin, sortTable, tocBlocks, undoCorrection } from "@/features/office/documents/lib/documentTools";
 
 const t = (vals: string[], headerRows = 1) => ({ type: "tableContent" as const, headerRows, rows: vals.map((v) => ({ cells: [v, "x"] })) });
 
@@ -129,5 +132,42 @@ describe("character and table styles for the file", () => {
 		const out = forFile('<p>A <span data-control="check|||">x</span> and <span data-control="eq|6162">a/b</span></p>');
 		expect(out).toContain("check|||x".replace("", ""));
 		expect(out).toContain("eq|6162a/b");
+	});
+});
+
+describe("undo a correction", () => {
+	const schema = new Schema({ nodes: { doc: { content: "p+" }, p: { content: "text*", toDOM: () => ["p", 0] }, text: {} } });
+	const start = (text: string) => {
+		const doc = schema.node("doc", null, [schema.node("p", null, text ? [schema.text(text)] : [])]);
+		return EditorState.create({ doc, plugins: [smartQuotesPlugin], selection: TextSelection.atEnd(doc) });
+	};
+	// Types one character the way the editor would
+	const type = (state: EditorState, ch: string) => {
+		let s = state;
+		const view = { get state() { return s; }, dispatch: (tr: Transaction) => (s = s.apply(tr)) } as unknown as EditorView;
+		const pos = s.selection.from;
+		const handled = smartQuotesPlugin.props.handleTextInput!.call(smartQuotesPlugin, view, pos, pos, ch, () => s.tr);
+		return handled ? s : s.apply(s.tr.insertText(ch, pos));
+	};
+	it("puts back what was typed", () => {
+		const fixed = type(start("so teh"), " ");
+		expect(fixed.doc.textContent).toBe("so the ");
+		const back = fixed.apply(undoCorrection(fixed)!);
+		expect(back.doc.textContent).toBe("so teh ");
+		expect(back.selection.from).toBe(back.doc.content.size - 1);
+		expect(undoCorrection(back)).toBeNull();
+	});
+	it("restores a symbol and a quote", () => {
+		const c = type(start("a (c"), ")");
+		expect(c.doc.textContent).toBe("a ©");
+		expect(undoCorrection(c)!.doc.textContent).toBe("a (c)");
+		const q = type(start("say "), '"');
+		expect(undoCorrection(q)!.doc.textContent).toBe('say "');
+	});
+	it("forgets after the cursor moves or more is typed", () => {
+		const c = type(start("a (c"), ")");
+		expect(undoCorrection(c.apply(c.tr.setSelection(TextSelection.create(c.doc, 1))))).toBeNull();
+		expect(undoCorrection(type(c, "x"))).toBeNull();
+		expect(undoCorrection(start("plain"))).toBeNull();
 	});
 });

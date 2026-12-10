@@ -2,6 +2,8 @@
 // (next or cont(inuous), p(ortrait) or l(andscape), the margins in points or empty for "as the section had them", one to three columns).
 // The backend (`sections.rs`) makes the sections of the file from them; a file's own sections come to the editor the same way.
 
+import type { PageBox } from "@/features/office/documents/lib/documentFormat";
+
 export type SectionStartKind = "next" | "cont" | "even" | "odd";
 
 export interface SectionSpec {
@@ -68,6 +70,30 @@ export function formatSection(s: SectionSpec): string {
 	}
 	const tail = s.header === null && s.footer === null && extras.length === 0 ? "" : `|${s.header === null ? "" : toHex(s.header)}|${s.footer === null ? "" : toHex(s.footer)}${extras.map((e) => `|${e}`).join("")}`;
 	return `${s.start}|${s.landscape ? "l" : "p"}|${s.margins ? s.margins.join(",") : ""}|${s.columns}${tail}`;
+}
+
+// For each top-level block that starts a section, the page it and the blocks after it are laid out on, and the break it makes; null with
+// one section. A page that comes out like the first is `first` itself, and a section's null margins are the ones before it.
+// ponytail: a continuous section takes its orientation and margins from the next section that starts a page (not from the next page it
+// reaches), and columns are not drawn per section (CSS multi-column turns paging off and the blocks are flat siblings).
+export function sectionPages(top: { id: string; sectionBreak?: string }[], first: PageBox): Map<string, { box: PageBox; brk: boolean | "even" | "odd" }> | null {
+	const out = new Map<string, { box: PageBox; brk: boolean | "even" | "odd" }>();
+	const short = Math.min(first.width, first.height);
+	const long = Math.max(first.width, first.height);
+	let margins: NonNullable<SectionSpec["margins"]> = [first.top, first.right, first.bottom, first.left];
+	let box = first;
+	for (const b of top) {
+		const spec = b.sectionBreak ? parseSection(b.sectionBreak) : null;
+		if (!spec) continue;
+		margins = spec.margins ?? margins;
+		if (spec.start !== "cont") {
+			const [t, r, btm, l] = margins;
+			const next = { width: spec.landscape ? long : short, height: spec.landscape ? short : long, top: t, right: r, bottom: btm, left: l };
+			box = (Object.keys(next) as (keyof PageBox)[]).every((k) => next[k] === first[k]) ? first : next;
+		}
+		out.set(b.id, { box, brk: spec.start === "cont" ? false : spec.start === "next" ? true : spec.start });
+	}
+	return out.size ? out : null;
 }
 
 type Block = { id: string; props?: Record<string, unknown>; children?: Block[] };

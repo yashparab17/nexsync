@@ -3,6 +3,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 
+import { TEAM_PREFIX, type TeamTemplate, teamTemplates } from "@/features/office/documents/lib/teamTemplates";
 import { readFileBase64 } from "@/features/assets/lib/uploadScale";
 import { useErrorLog } from "@/hooks/useErrorLog";
 import { useNewParam } from "@/hooks/useNewParam";
@@ -67,6 +68,7 @@ export function useOfficeFiles({ kind, make, manage = false, openParam }: Option
 	const [creating, setCreating] = useState(false);
 	const [newName, setNewName] = useState("");
 	const [template, setTemplate] = useState("blank");
+	const [team, setTeam] = useState<TeamTemplate[]>([]);
 	const [renaming, setRenaming] = useState<{ file: OfficeFile; value: string; error: string } | null>(null);
 	const [deleting, setDeleting] = useState<OfficeFile | null>(null);
 	const flash = (ok: boolean, text: string) => setNotice({ ok, text });
@@ -74,6 +76,10 @@ export function useOfficeFiles({ kind, make, manage = false, openParam }: Option
 	const load = useCallback(() => {
 		if (!workspacePath) return;
 		searchWorkspaceFiles(workspacePath)
+			.then((all) => {
+				if (kind.page === "documents") setTeam(teamTemplates(all ?? []));
+				return all;
+			})
 			.then((all) => setList((all ?? []).filter((f) => kind.matches(f.name) && isIn(f.path, kind.folder)).map((f) => ({ name: f.name, rel: stripSlash(f.path) })).sort((a, b) => a.name.localeCompare(b.name))))
 			.catch((err) => {
 				logError(err, { source: kind.page, workspace: workspacePath });
@@ -96,7 +102,9 @@ export function useOfficeFiles({ kind, make, manage = false, openParam }: Option
 	const create = async () => {
 		const name = newName.trim();
 		if (!name || validateFileName(name) || !workspacePath) return;
-		const rel = placeIn(kind.folder, `${name}.${kind.ext}`);
+		// A team template is a file, and the copy keeps its extension
+		const ext = template.startsWith(TEAM_PREFIX) ? (template.split(".").pop() ?? kind.ext) : kind.ext;
+		const rel = placeIn(kind.folder, `${name}.${ext}`);
 		if (list?.some((f) => f.rel.toLowerCase() === rel.toLowerCase())) return flash(false, `A ${kind.noun} with that name exists.`);
 		try {
 			await make(`${workspacePath.replace(/[\\/]+$/, "")}/${rel}`, name, template);
@@ -179,6 +187,7 @@ export function useOfficeFiles({ kind, make, manage = false, openParam }: Option
 		setNewName,
 		template,
 		setTemplate,
+		team,
 		create,
 		addFile,
 		renaming,

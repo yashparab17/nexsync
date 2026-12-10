@@ -34,6 +34,11 @@ export function snippet(text: string, q: string): string {
 	return (s > 0 ? "…" : "") + text.slice(s, i + q.length + 60).replace(/\s+/g, " ");
 }
 
+// A text match inside a Document opens the file at the words: `&find=` is read by the Documents page
+export function withFind(to: string, q: string): string {
+	return to.startsWith(`${routeOf("documents")}?open=`) ? `${to}&find=${encodeURIComponent(q.slice(0, 80))}` : to;
+}
+
 const ICONS = { Create: Plus, Person: UsersRound, Note: FileText, Code: Code2, File, Asset: File, Task: ListTodo, Card: KanbanSquare, Message: MessageSquareText, Comment: MessageSquareText, Announcement: Megaphone, "Go to": Compass };
 
 // Pages the palette can jump to
@@ -217,7 +222,7 @@ export default function WorkspaceSearch() {
 					const inMeta = `${h.title} ${h.sub}`.toLowerCase().includes(q);
 					const inBody = !!h.body && h.body.toLowerCase().includes(q);
 					const score = scope === "title" ? (inTitle ? 2 : -1) : scope === "body" ? (inBody ? 0 : -1) : inTitle ? 2 : inMeta ? 1 : inBody ? 0 : -1;
-					return { hit: scope === "body" || (!inMeta && inBody) ? { ...h, sub: snippet(h.body!, q) } : h, score };
+					return { hit: scope === "body" || (!inMeta && inBody) ? { ...h, sub: snippet(h.body!, q), to: withFind(h.to, q) } : inBody ? { ...h, to: withFind(h.to, q) } : h, score };
 				})
 				.filter((r) => r.score >= 0)
 				.sort((a, b) => b.score - a.score)

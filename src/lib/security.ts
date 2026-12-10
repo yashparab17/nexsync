@@ -4,6 +4,8 @@
 function disableAutofill(): void {
 	const apply = (root: ParentNode) =>
 		root.querySelectorAll("form, input, textarea").forEach((el) => {
+			// Inside an editor (ProseMirror) an attribute change is an edit and redraws the block forever
+			if (el.closest("[contenteditable]")) return;
 			if (el.getAttribute("autocomplete") !== "off") el.setAttribute("autocomplete", "off");
 		});
 	apply(document);
@@ -11,7 +13,7 @@ function disableAutofill(): void {
 		for (const r of records) r.addedNodes.forEach((n) => {
 			if (n instanceof Element) {
 				apply(n);
-				if (n.matches("form, input, textarea")) n.setAttribute("autocomplete", "off");
+				if (n.matches("form, input, textarea") && !n.closest("[contenteditable]")) n.setAttribute("autocomplete", "off");
 			}
 		});
 	}).observe(document.documentElement, { childList: true, subtree: true });

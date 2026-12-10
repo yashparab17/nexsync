@@ -126,7 +126,7 @@ export interface ReviewStore {
 
 export const newReviewStore = (author = "", resolved?: ResolvedSet): ReviewStore => ({ suggesting: false, author, resolved });
 
-const reviewKey = new PluginKey("docReview");
+export const reviewKey = new PluginKey("docReview");
 
 // Ranges of the final document that the transaction's steps inserted
 function inserted(tr: Transaction): [number, number][] {

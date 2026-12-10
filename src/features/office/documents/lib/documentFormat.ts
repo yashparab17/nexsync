@@ -151,6 +151,16 @@ export function readHeaderFooter(raw: unknown): HeaderFooter {
 	return { header: text(r.header), footer: text(r.footer), pageNumbers: r.pageNumbers === true, ...extra };
 }
 
+// Where the text of a page goes (points): between the margins, and clear of a header or footer where the margin is too
+// narrow for it. They are drawn 36pt from the page's edge, a line of 10pt each; Word moves the text out of their way too.
+export function textArea(b: PageBox, hf: HeaderFooter): { top: number; height: number } {
+	const clear = 52;
+	const any = (...t: (string | undefined)[]) => t.some(Boolean);
+	const top = any(hf.header, hf.firstHeader, hf.evenHeader) ? Math.max(b.top, clear) : b.top;
+	const bottom = hf.pageNumbers || any(hf.footer, hf.firstFooter, hf.evenFooter) ? Math.max(b.bottom, clear) : b.bottom;
+	return { top, height: b.height - top - bottom };
+}
+
 export const PX_PER_PT = 96 / 72;
 
 // How many pages a body of this height (in pixels at 100%) fills

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { formatSection, NEW_SECTION, parseSection, sectionCount, sectionStart } from "@/features/office/documents/lib/documentSections";
+import { formatSection, NEW_SECTION, parseSection, sectionCount, sectionStart, sectionPages } from "@/features/office/documents/lib/documentSections";
 
 describe("sections in the editor", () => {
 	it("reads and writes a section's set-up", () => {
@@ -43,5 +43,22 @@ describe("sections in the editor", () => {
 		expect(text.startsWith("even|p||1|")).toBe(true);
 		expect(parseSection(text)).toEqual(spec);
 		expect(parseSection(formatSection({ ...NEW_SECTION, num: "c" }))?.num).toBe("c");
+	});
+});
+
+describe("sectionPages", () => {
+	const first = { width: 612, height: 792, top: 72, right: 72, bottom: 72, left: 72 };
+
+	it("is null for a document of one section", () => {
+		expect(sectionPages([{ id: "a" }, { id: "b", sectionBreak: "" }], first)).toBeNull();
+	});
+
+	it("turns the paper, inherits margins, and holds a continuous section's set-up until the next page", () => {
+		const pages = sectionPages([{ id: "a" }, { id: "b", sectionBreak: "next|l|36,36,36,36|1" }, { id: "c", sectionBreak: "cont|p||1" }, { id: "d", sectionBreak: "odd|p||1" }, { id: "e", sectionBreak: "next|p|72,72,72,72|1" }], first)!;
+		const wide = { width: 792, height: 612, top: 36, right: 36, bottom: 36, left: 36 };
+		expect(pages.get("b")).toEqual({ box: wide, brk: true });
+		expect(pages.get("c")).toEqual({ box: wide, brk: false });
+		expect(pages.get("d")).toEqual({ box: { ...first, top: 36, right: 36, bottom: 36, left: 36 }, brk: "odd" });
+		expect(pages.get("e")!.box).toBe(first);
 	});
 });

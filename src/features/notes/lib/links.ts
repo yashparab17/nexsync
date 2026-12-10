@@ -35,7 +35,7 @@ function withoutCode(text: string): string {
 		.join("\n");
 }
 
-const LINK = /\[\[([^\]\n|]+)(?:\|[^\]\n]*)?\]\]/g;
+export const LINK =/\[\[([^\]\n|]+)(?:\|[^\]\n]*)?\]\]/g;
 
 // The notes a text links to, in order of first mention: [[Target]] or [[Target|shown text]]
 export function extractLinks(text: string): string[] {

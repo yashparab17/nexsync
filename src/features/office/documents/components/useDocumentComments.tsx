@@ -97,14 +97,18 @@ export function useDocumentComments(editor: Editor, store: CommentStore, path: s
 	};
 
 	// The selected words become a task, and a comment on the same words says where the task is, so the document points to it and it to the document
-	const makeTask = async (workspacePath: string): Promise<boolean> => {
-		const { from, to } = editor.prosemirrorState.selection;
-		const quote = editor.prosemirrorState.doc.textBetween(from, to, " ").trim();
-		if (!quote) return false;
+	const newTask = async (workspacePath: string, quote: string): Promise<Task> => {
 		const now = new Date().toISOString();
 		const task: Task = { id: crypto.randomUUID(), title: quote.length > 80 ? `${quote.slice(0, 77)}...` : quote, description: `${quote}\n\nFrom the document ${path}.`, status: "todo", priority: "medium", tags: [], created_at: now, updated_at: now };
 		await createTask({ path: workspacePath, task });
 		publishDataChange({ entity: "task", op: "upsert", task });
+		return task;
+	};
+	const makeTask = async (workspacePath: string): Promise<boolean> => {
+		const { from, to } = editor.prosemirrorState.selection;
+		const quote = editor.prosemirrorState.doc.textBetween(from, to, " ").trim();
+		if (!quote) return false;
+		const task = await newTask(workspacePath, quote);
 		const anchor = canComment ? makeDocAnchor(editor.prosemirrorState.doc as never, from, to) : null;
 		if (anchor) await chat.post({ kind: "comment", channel, body: JSON.stringify({ text: `Made a task: [[task:${task.id}]]`, anchor }) });
 		return true;
@@ -171,5 +175,5 @@ export function useDocumentComments(editor: Editor, store: CommentStore, path: s
 				return first ? [{ quote: t.anchor!.quote, author: who(first.name), text: plainPreview(first.text, chat.people, 100_000), date: at(first.ts), resolved: false, replies: rest.map((c) => ({ author: who(c.name), text: plainPreview(c.text, chat.people, 100_000), date: at(c.ts) })) }] : [];
 			});
 
-	return { open, toggle: () => setOpen((v) => !v), start, makeTask, next: () => step(false), previous: () => step(true), appendix, list, count: threads.filter((t) => !t.resolved).length, panel, dialog };
+	return { open, toggle: () => setOpen((v) => !v), start, makeTask, newTask, next: () => step(false), previous: () => step(true), appendix, list, count: threads.filter((t) => !t.resolved).length, panel, dialog };
 }

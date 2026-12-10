@@ -11,12 +11,19 @@ import type * as Y from "yjs";
 import "@blocknote/mantine/style.css";
 
 import { MergeDialog, SourcesDialog, useSources } from "@/features/office/documents/components/ReferencesDialogs";
-import { citation } from "@/features/office/documents/lib/documentReferences";
+import { findActionItems } from "@/features/office/documents/lib/actionItems";
+import { getLastVisit,setLastVisit } from "@/features/office/documents/lib/lastVisit";
+import { citation, citedOrder, listOrder } from "@/features/office/documents/lib/documentReferences";
 import { smartQuotesPlugin, forFile } from "@/features/office/documents/lib/documentTools";
+import { equationPlugin } from "@/features/office/documents/lib/equationPlugin";
 import { listLevelsPlugin } from "@/features/office/documents/lib/documentObjects";
 import { commentsPlugin, newCommentStore } from "@/features/office/documents/lib/documentComments";
 import { useDocumentComments } from "@/features/office/documents/components/useDocumentComments";
 import DocumentInspector from "@/features/office/documents/components/DocumentInspector";
+import DocumentBacklinks from "@/features/office/documents/components/DocumentBacklinks";
+import { openLink } from "@/features/office/documents/lib/documentLinks";
+import { wikiLinkPlugin } from "@/features/office/documents/lib/wikiLinkPlugin";
+import { useNavigate } from "react-router-dom";
 import DocumentRibbon from "@/features/office/documents/components/DocumentRibbon";
 import PrintView from "@/features/office/documents/components/PrintView";
 import ProofingDialog from "@/features/office/documents/components/ProofingDialog";
@@ -24,7 +31,7 @@ import CompareDialog from "@/features/office/documents/components/CompareDialog"
 import { documentOutline } from "@/features/office/documents/lib/documentOutline";
 import { useReportLine } from "@/hooks/usePresence";
 import SectionHeaderDialog from "@/features/office/documents/components/SectionHeaderDialog";
-import { parseSection } from "@/features/office/documents/lib/documentSections";
+import { parseSection, sectionPages } from "@/features/office/documents/lib/documentSections";
 import ChangesDialog from "@/features/office/documents/components/ChangesDialog";
 import NotesDialog from "@/features/office/documents/components/NotesDialog";
 import { noteCss, parseFormats, type NoteFormats } from "@/features/office/documents/lib/documentNotes";
@@ -35,6 +42,7 @@ import { trackAuthor } from "@/lib/editor/blame";
 import { mergeLensPlugin, newLensStore } from "@/lib/editor/lensXml";
 import { lockedSectionsPlugin, newLockStore, sectionAt, sectionRanges } from "@/features/office/documents/lib/documentLocks";
 import { useDocumentAccess } from "@/features/office/documents/lib/useDocumentAccess";
+import { useEdits } from "@/features/office/documents/lib/useEdits";
 import AccessibilityDialog from "@/features/office/documents/components/AccessibilityDialog";
 import ControlDialog from "@/features/office/documents/components/ControlDialog";
 import { controlAt, formatControl, setControl, toggleCheckAt } from "@/features/office/documents/lib/documentControls";
@@ -55,11 +63,12 @@ import { useSeedOnce } from "@/hooks/useSeedOnce";
 import { colorOf } from "@/lib/collabColor";
 import { officeMargins } from "@/features/office/lib/api";
 import { setupFromLayout } from "@/features/office/documents/lib/documentFormat";
-import { paginate } from "@/features/office/documents/lib/pagination";
+import { pageInView, paginate, type PageGeometry } from "@/features/office/documents/lib/pagination";
 import { pagePushPlugin, pushesOf, setPushes, splitsOf } from "@/features/office/documents/lib/pagePush";
 import { fillDone, setLegacySpacing, setListDefinitions, wordLayoutPlugin, type ListLevel, type ParaSpacing } from "@/features/office/documents/lib/wordLayout";
-import { countText, DEFAULT_PAGE, fontStack, NO_HEADER, pageBox, pageCount, PX_PER_PT, readHeaderFooter, readPage, textFor, type HeaderFooter, type PageSetup } from "@/features/office/documents/lib/documentFormat";
+import { countText, DEFAULT_PAGE, fontStack, NO_HEADER, pageBox, pageCount, PX_PER_PT, readHeaderFooter, readPage, textArea, textFor, type HeaderFooter, type PageBox, type PageSetup } from "@/features/office/documents/lib/documentFormat";
 import { lineMarks, type LineMark } from "@/features/office/documents/lib/lineNumbers";
+import { findInDocument } from "@/features/office/documents/lib/findInDocument";
 import { firstMatch, headingsOf, replaceInBlocks, textOfBlocks, type BlockLike } from "@/features/office/documents/lib/documentFind";
 import { documentSchema } from "@/features/office/documents/lib/documentSchema";
 import { cn } from "@/lib/utils";
@@ -88,6 +97,8 @@ const FORMATS = [
 	{ ext: "html", label: "Web Page (.html)" },
 	{ ext: "txt", label: "Plain Text (.txt)" },
 	{ ext: "pdf", label: "PDF (.pdf)" },
+	// A static page written to a folder chosen; the page itself is the .html export (title and styles inline)
+	{ ext: "snapshot", label: "Publish snapshot (HTML)" },
 ];
 
 // What the file needs to know about the page it is written for
@@ -159,6 +170,9 @@ interface Props {
 	styles?: StyleOut[];
 	// The footnotes and endnotes the file has
 	notes?: NoteWire[];
+	// Words to select once the text is in (from workspace search), and the call that says they were used
+	find?: string | null;
+	onFindDone?: () => void;
 	onReload?: () => Promise<{ blocks: unknown[]; layout?: OfficeLayout | null; lists?: Record<string, ListLevel>; notes?: NoteWire[] } | null>;
 }
 
@@ -167,7 +181,7 @@ const zones = (text: string) => (text.includes("	") ? text.split("	").slice(0, 3
 
 // A document, laid out like a word processor: a ribbon of the things people do to text, a page on a desk with a ruler, a navigation
 // pane of headings, and a status bar. The text is shared live; so are the page set-up and the header and footer.
-function DocumentWorkspace({ collab, initialBlocks, lists, name, title, author, readOnly: baseReadOnly, inspect, canUpdateFile, onSaveCopy, onUpdateFile, notice, fileLayout, sourceId, onReload, history, canComment: baseCanComment = false, styles, notes: fileNotes }: Props) {
+function DocumentWorkspace({ collab, initialBlocks, lists, name, title, author, readOnly: baseReadOnly, inspect, canUpdateFile, onSaveCopy, onUpdateFile, notice, fileLayout, sourceId, onReload, history, canComment: baseCanComment = false, styles, notes: fileNotes, find: findText, onFindDone }: Props) {
 	const doc = collab.doc;
 	// An Owner or Admin may make the document comments-only or read-only for the others; it is kept in the shared document
 	const { isAdmin, readOnly, canComment, restriction, restricted, canSetRules, setRestriction, lockedKeys, toggleSectionLock } = useDocumentAccess(doc, { readOnly: baseReadOnly, canComment: baseCanComment });
@@ -186,7 +200,19 @@ function DocumentWorkspace({ collab, initialBlocks, lists, name, title, author, 
 	lockStore.isAdmin = isAdmin;
 	const { notify } = useNotifications();
 	lockStore.onRefused = () => notify("This section is locked. Only an Owner or an Admin can change it.");
+	const navigate = useNavigate();
+	// Ctrl/Cmd+click on a [[link]] in the text (the plugin is made once, so it calls whatever is set here)
+	const linkStore = useMemo(() => ({ open: (_target: string) => {} }), []);
+	linkStore.open = (target) => history && void openLink(history.workspacePath, target, navigate, notify);
 	const commentStore = useMemo(newCommentStore, []);
+	// When this device last had the document open, read once before this visit is recorded
+	const [lastSeen] = useState(() => (history ? getLastVisit(history.workspacePath, history.rel) : null));
+	useEffect(() => {
+		if (!history) return;
+		const { workspacePath, rel } = history;
+		setLastVisit(workspacePath, rel);
+		return () => setLastVisit(workspacePath, rel);
+	}, [history?.workspacePath, history?.rel]); // eslint-disable-line react-hooks/exhaustive-deps
 	const lensStore = useMemo(newLensStore, []);
 	const [lensOn, setLensOn] = useState(false);
 	const [merged, setMerged] = useState(0);
@@ -210,13 +236,15 @@ function DocumentWorkspace({ collab, initialBlocks, lists, name, title, author, 
 					() => ({ key: "docComments", prosemirrorPlugins: [commentsPlugin(commentStore)] }),
 					() => ({ key: "docLocks", prosemirrorPlugins: [lockedSectionsPlugin(lockStore)] }),
 					() => ({ key: "docReview", prosemirrorPlugins: [suggestingPlugin(reviewStore), staleMarksPlugin(reviewStore)] }),
+					() => ({ key: "wikiLinks", prosemirrorPlugins: [wikiLinkPlugin(linkStore)] }),
 					() => ({ key: "smartQuotes", prosemirrorPlugins: [smartQuotesPlugin] }),
 					() => ({ key: "listLevels", prosemirrorPlugins: [listLevelsPlugin] }),
+					() => ({ key: "equations", prosemirrorPlugins: [equationPlugin] }),
 					() => ({ key: "mergeLens", prosemirrorPlugins: [mergeLensPlugin(doc, lensStore)] }),
 				],
 				collaboration: { fragment: doc.getXmlFragment("blocknote"), user: { name: author, color: colorOf(author) }, provider: { awareness: collab.awareness } },
 			}),
-		[doc, collab.awareness, author, lensStore],
+		[doc, collab.awareness, author, lensStore, linkStore],
 	);
 	const editor = useCreateBlockNote(options, [doc]);
 	const caretSectionLocked = lockedKeys.includes(caretSectionKey() ?? "");
@@ -249,7 +277,7 @@ function DocumentWorkspace({ collab, initialBlocks, lists, name, title, author, 
 			list.forEach((n) => noteMap.set(String(n.id), { end: n.end, text: n.text }));
 			doc.getMap<string>("docmeta").set("notesKnown", "1");
 		});
-	const a = useDocumentActions(editor, styleDefs, sheet, noteMap);
+	const a = useDocumentActions(editor, styleDefs, sheet, noteMap, doc.getMap("sources"));
 	const src = useSources(doc);
 	const comments = useDocumentComments(editor, commentStore, history?.rel ?? name, canComment);
 	const review = useDocumentReview(editor, reviewStore);
@@ -340,8 +368,35 @@ function DocumentWorkspace({ collab, initialBlocks, lists, name, title, author, 
 		[collab, editor, initialBlocks, mounted],
 	);
 
+	// Opened from workspace search: once the text is in, the first place holding the words is scrolled to and selected. Not found
+	// (the file on disk differs from the shared copy) means nothing happens.
+	useEffect(() => {
+		if (!findText || !mounted || !collab.synced || seeding) return;
+		const view = editor.prosemirrorView;
+		if (!view) return;
+		const blocks = editor.document as unknown as BlockLike[];
+		const hit = findInDocument(blocks, findText);
+		if (hit) {
+			let from = -1;
+			view.state.doc.descendants((n, pos) => {
+				if (from < 0 && n.attrs?.id === hit.blockId) from = pos + 2;
+				return from < 0;
+			});
+			if (from >= 0) {
+				view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, from + hit.start, from + hit.end)));
+				// ProseMirror's own scrollIntoView does nothing while the editor has no focus (it scrolls to the DOM selection), so the
+				// page is focused (selection drawn) and the words scrolled to by their element
+				view.focus();
+				const at = view.domAtPos(from + hit.start).node;
+				(at.nodeType === 3 ? at.parentElement : (at as Element))?.scrollIntoView?.({ block: "center" });
+			}
+		}
+		// An empty document may still be about to be filled, so the words are kept until there is text
+		if (hit || textOfBlocks(blocks).trim()) onFindDone?.();
+	}, [findText, mounted, collab.synced, seeding, editor, onFindDone]);
+
 	// Page set-up and the header and footer are shared, so everyone sees the same page
-	const meta = doc.getMap<string>("docmeta");
+	const meta =doc.getMap<string>("docmeta");
 	const [page, setPageState] = useState<PageSetup>(DEFAULT_PAGE);
 	const [hf, setHf] = useState<HeaderFooter>(NO_HEADER);
 	useEffect(() => {
@@ -428,6 +483,26 @@ function DocumentWorkspace({ collab, initialBlocks, lists, name, title, author, 
 			// The task could not be made; nothing was changed in the document
 		}
 	};
+	const [tasksNote, setTasksNote] = useState("");
+	// Each unchecked checklist item and Action:/TODO: line becomes a task, and the line gets a [[task:ID]] link back
+	const makeTasks = async () => {
+		if (!history) return;
+		// ponytail: 50 tasks a press; press again for the rest
+		const items = findActionItems(editor.document as never).slice(0, 50);
+		let made = 0;
+		try {
+			for (const item of items) {
+				const task = await comments.newTask(history.workspacePath, item.title);
+				const block = editor.getBlock(item.blockId);
+				if (block && Array.isArray(block.content)) editor.updateBlock(block, { content: [...(block.content as never[]), { type: "text", text: ` [[task:${task.id}]]`, styles: {} }] as never });
+				made++;
+			}
+		} catch {
+			// A task could not be made; the ones made so far are linked
+		}
+		setTasksNote(made ? `Made ${made} task${made === 1 ? "" : "s"}` : items.length ? "" : "No action items");
+		setTimeout(() => setTasksNote(""), 2500);
+	};
 	const [outlineCopied, setOutlineCopied] = useState(false);
 	// The document as JSON on the clipboard: what a script or an assistant would read instead of the page
 	const copyOutline = async () => {
@@ -508,10 +583,14 @@ function DocumentWorkspace({ collab, initialBlocks, lists, name, title, author, 
 	const [bodyHeight, setBodyHeight] = useState(0);
 	const paged = mode === "edit" && page.columns <= 1;
 	const [flowPages, setFlowPages] = useState(1);
+	// The page of each sheet, when the sections' pages differ
+	const [sectionSheets, setSectionSheets] = useState<PageBox[] | null>(null);
+	// Each section's width and margins, written here before the blocks are measured
+	const sectionStyle = useRef<HTMLStyleElement>(null);
 	// The text goes between the margins; a header or footer of the file's that reaches into them takes that much more off, as in Word
 	// (set once the backend has laid one out, see `margins` below)
-	const [textArea, setTextArea] = useState<{ top: number; height: number } | null>(null);
-	const area = textArea && sourceId ? textArea : { top: box.top, height: box.height - box.top - box.bottom };
+	const [fileArea, setFileArea] = useState<{ top: number; height: number } | null>(null);
+	const area = fileArea && sourceId ? fileArea : textArea(box, hf);
 	const roomPx = area.height * PX_PER_PT;
 	const gapPx = (box.height - area.height) * PX_PER_PT + PAGE_GAP;
 	useEffect(() => {
@@ -532,6 +611,33 @@ function DocumentWorkspace({ collab, initialBlocks, lists, name, title, author, 
 				return;
 			}
 			if (!view) return;
+			const top: { id: string; sectionBreak?: string }[] = [];
+			if (paged) view.state.doc.firstChild?.forEach((n) => void top.push({ id: n.attrs.id, sectionBreak: n.firstChild?.attrs.sectionBreak }));
+			const sections = sectionPages(top, box);
+			// The text area of each kind of page; the first section's may be less than its margins leave (see `fileArea`)
+			const geos = new Map<PageBox, PageGeometry>();
+			const geoOf = (b: PageBox) => {
+				let g = geos.get(b);
+				if (!g) {
+					const from = b === box ? area : textArea(b, hf);
+					g = { room: from.height * PX_PER_PT, before: from.top * PX_PER_PT, after: (b.height - from.top - from.height) * PX_PER_PT + PAGE_GAP };
+					geos.set(b, g);
+				}
+				return g;
+			};
+			// A block of a section with another page is set to that page's text, from where the first section's text is
+			let css = "";
+			let shown = box;
+			for (const { id } of top) {
+				shown = sections?.get(id)?.box ?? shown;
+				// (an id is put in a selector, so one with other characters is left out)
+				if (shown !== box && /^[\w-]+$/.test(id)) {
+					const width = (shown.width - shown.left - shown.right) * PX_PER_PT;
+					css += `.doc-page .bn-block-outer[data-id="${id}"]{margin-left:${((box.width - shown.width) / 2 + shown.left - box.left) * PX_PER_PT}px!important;width:${width}px!important;--doc-w:${width}px}\n`;
+				}
+			}
+			if (sectionStyle.current && sectionStyle.current.textContent !== css) sectionStyle.current.textContent = css;
+			if (!sections) setSectionSheets(null);
 			if (!paged) {
 				setPushes(view, []);
 				return setFlowPages(1);
@@ -545,12 +651,15 @@ function DocumentWorkspace({ collab, initialBlocks, lists, name, title, author, 
 			// over every block of the document, so it reads only what it needs: positions, and the block's own inline style.
 			let above = 0;
 			let prevKeep = false;
+			let current = box;
 			const measured = list.map((o, i) => {
 				const r = o.getBoundingClientRect();
 				const own = applied[i] ?? 0;
 				const cut = cuts[i];
 				const block = o.firstElementChild;
 				const content = block?.firstElementChild as HTMLElement | null | undefined;
+				const starts = sections?.get(o.dataset.id ?? "");
+				current = starts?.box ?? current;
 				const nested = block?.children[1]?.classList.contains("bn-block-group");
 				const kind = content?.dataset.contentType;
 				const table = kind === "table";
@@ -583,7 +692,7 @@ function DocumentWorkspace({ collab, initialBlocks, lists, name, title, author, 
 					: undefined;
 				const keepNext = content?.classList.contains("nx-sp") ? content.dataset.nxKeep === "1" : kind === "heading";
 				prevKeep = keepNext;
-				const m = { rows, first, after, top: (r.top - rect.top) / scale - above, height, keepNext, breakBefore: content?.dataset.nxBrk === "1", valign: content?.dataset.nxValign };
+				const m = { rows, first, after, top: (r.top - rect.top) / scale - above, height, keepNext, breakBefore: typeof starts?.brk === "string" ? starts.brk : starts?.brk || content?.dataset.nxBrk === "1", valign: content?.dataset.nxValign, page: sections ? geoOf(current) : undefined };
 				above += own + (cut?.px ?? 0);
 				return m;
 			});
@@ -596,6 +705,11 @@ function DocumentWorkspace({ collab, initialBlocks, lists, name, title, author, 
 			}
 			setPushes(view, result.push, result.split);
 			setFlowPages(result.pages);
+			if (result.sheets) {
+				const boxes = new Map([...geos].map(([b, g]) => [g, b]));
+				const next = result.sheets.map((g) => boxes.get(g) ?? box);
+				setSectionSheets((now) => (JSON.stringify(now) === JSON.stringify(next) ? now : next));
+			}
 		};
 		let last = 0;
 		const run = () => {
@@ -618,6 +732,8 @@ function DocumentWorkspace({ collab, initialBlocks, lists, name, title, author, 
 		fonts?.ready.then(soon).catch(() => {});
 		fonts?.addEventListener?.("loadingdone", soon);
 		window.addEventListener("resize", soon);
+		// A section's set-up changes without the text changing
+		const offChange = editor.onChange(soon);
 		// A last look shortly after the text first appears, once everything has settled
 		const settle = window.setTimeout(soon, 400);
 		const ro = new ResizeObserver(soon);
@@ -627,6 +743,7 @@ function DocumentWorkspace({ collab, initialBlocks, lists, name, title, author, 
 		// (in a task of its own, so the window gets a turn after the document is drawn)
 		timer = window.setTimeout(run);
 		return () => {
+			offChange?.();
 			ro.disconnect();
 			mo.disconnect();
 			fonts?.removeEventListener?.("loadingdone", soon);
@@ -634,20 +751,32 @@ function DocumentWorkspace({ collab, initialBlocks, lists, name, title, author, 
 			clearTimeout(settle);
 			if (timer !== undefined) clearTimeout(timer);
 		};
-	}, [editor, mounted, collab.synced, paged, roomPx, gapPx, page.spacing, page.valign, seeding === null]);
+	}, [editor, mounted, collab.synced, paged, roomPx, gapPx, area.top, page, hf, seeding === null]);
 	const [printPages, setPrintPages] = useState(1);
 	const pages = mode === "print" ? printPages : paged ? flowPages : pageCount(bodyHeight, box);
+	// Every sheet's page and where it is down the desk (pixels), and the widest, which the others are centred on
+	const sheetBoxes = Array.from({ length: pages }, (_, i) => (paged && sectionSheets?.[i]) || box);
+	let down = 0;
+	const sheetTops = sheetBoxes.map((b) => {
+		const at = down;
+		down += b.height * PX_PER_PT + PAGE_GAP;
+		return at;
+	});
+	const deskPx = Math.max(...sheetBoxes.map((b) => b.width)) * PX_PER_PT;
+	const insetPx = (deskPx - widthPx) / 2;
+	const sheetPlace = (b: PageBox, i: number) => ({ top: sheetTops[i], left: (deskPx - b.width * PX_PER_PT) / 2, width: b.width * PX_PER_PT, height: b.height * PX_PER_PT });
 	const [pageAt, setPageAt] = useState(1);
 	// Others see which page this person is on, beside their name in the header
 	useReportLine(pageAt);
 	const onScroll = () => {
 		const el = scroller.current;
-		if (el) setPageAt(Math.min(pages, Math.max(1, Math.floor((el.scrollTop / ((zoom / 100) * (heightPx + PAGE_GAP))) + 0.5) + 1)));
+		if (el) setPageAt(pageInView(sheetBoxes.map((b) => b.height * PX_PER_PT), el.scrollTop / (zoom / 100), PAGE_GAP));
 	};
 
 	// While the header and footer are still the file's own, they are drawn as the file has them (shapes, lines, page numbers) by the
 	// backend, a picture per page behind the text, for the pages around the one in view
-	const fileMargins = !!sourceId && paged && !!fileLayout && JSON.stringify(setupFromLayout(fileLayout).hf) === JSON.stringify(hf);
+	// (pictures of pages of another size would be stretched, so then the header and footer are drawn as text)
+	const fileMargins = !!sourceId && paged && sheetBoxes.every((b) => b.width === box.width && b.height === box.height) && !!fileLayout && JSON.stringify(setupFromLayout(fileLayout).hf) === JSON.stringify(hf);
 	const [margins, setMargins] = useState<Map<number, string>>(new Map());
 	const asked = useRef({ pages: 0, set: new Set<number>() });
 	useEffect(() => {
@@ -667,7 +796,7 @@ function DocumentWorkspace({ collab, initialBlocks, lists, name, title, author, 
 					setMargins((m) => new Map(m).set(p, `data:image/png;base64,${img.png}`));
 					// The text area of an ordinary page (the first may have a header and footer of its own)
 					if ((p > 1 || pages === 1) && img.bodyHeightPt > 0)
-						setTextArea((a) => (a && Math.abs(a.top - img.bodyTopPt) < 0.01 && Math.abs(a.height - img.bodyHeightPt) < 0.01 ? a : { top: img.bodyTopPt, height: img.bodyHeightPt }));
+						setFileArea((a) => (a && Math.abs(a.top - img.bodyTopPt) < 0.01 && Math.abs(a.height - img.bodyHeightPt) < 0.01 ? a : { top: img.bodyTopPt, height: img.bodyHeightPt }));
 				})
 				.catch(() => mine.set.delete(p));
 		}
@@ -676,11 +805,12 @@ function DocumentWorkspace({ collab, initialBlocks, lists, name, title, author, 
 	const setZoom = (z: number) => {
 		if (z === -1) {
 			const w = (scroller.current?.clientWidth ?? 900) - (view.navigation ? 0 : 48);
-			setZoomState(Math.max(50, Math.min(200, Math.floor((w / widthPx) * 100))));
+			setZoomState(Math.max(50, Math.min(200, Math.floor((w / deskPx) * 100))));
 		} else setZoomState(z);
 	};
 
 	// Read from the editor's own text: making blocks of a long document on every caret move is what made typing in one slow
+	const edits = useEdits(editor);
 	const words = useMemo(() => {
 		try {
 			const d = editor.prosemirrorState.doc;
@@ -688,8 +818,8 @@ function DocumentWorkspace({ collab, initialBlocks, lists, name, title, author, 
 		} catch {
 			return countText("");
 		}
-	}, [editor, collab.synced, bodyHeight, a.fmt]); // eslint-disable-line react-hooks/exhaustive-deps
-	const headings = useMemo(() => (view.navigation ? headingsOf(editor.document as unknown as BlockLike[]) : []), [editor, view.navigation, bodyHeight, a.fmt]); // eslint-disable-line react-hooks/exhaustive-deps
+	}, [editor, collab.synced, bodyHeight, a.fmt, edits]); // eslint-disable-line react-hooks/exhaustive-deps
+	const headings = useMemo(() => (view.navigation ? headingsOf(editor.document as unknown as BlockLike[]) : []), [editor, view.navigation, bodyHeight, a.fmt, edits]); // eslint-disable-line react-hooks/exhaustive-deps
 
 	const html = useCallback(() => forFile(editor.blocksToHTMLLossy(editor.document as never)), [editor]);
 
@@ -703,6 +833,18 @@ function DocumentWorkspace({ collab, initialBlocks, lists, name, title, author, 
 	// on the page around the text takes the focus out of the text, and the keys would otherwise do nothing
 	const actions = useRef(a);
 	actions.current = a;
+	// Picking an item of a ribbon menu closes the menu, which takes the focus with it (to the page's body); some picks (page spacing,
+	// margins) do not go through an editor action that puts the caret back, so the caret is put back here when nothing else has focus
+	useEffect(() => {
+		const onPick = (e: MouseEvent) => {
+			if (!(e.target as HTMLElement).closest?.('[role="menuitem"]') || (e.target as HTMLElement).closest?.('[role="dialog"]')) return;
+			requestAnimationFrame(() => {
+				if (document.activeElement === document.body || !document.activeElement) editor.focus();
+			});
+		};
+		document.addEventListener("click", onPick);
+		return () => document.removeEventListener("click", onPick);
+	}, [editor]);
 	useEffect(() => {
 		if (readOnly) return;
 		const onKey = (e: KeyboardEvent) => {
@@ -817,6 +959,7 @@ function DocumentWorkspace({ collab, initialBlocks, lists, name, title, author, 
 								<dd className="font-mono">{pages}</dd>
 							</dl>
 							{inspect && <DocumentInspector inspect={inspect} inline />}
+							{history && <DocumentBacklinks workspacePath={history.workspacePath} rel={history.rel} />}
 						</div>
 					),
 				},
@@ -890,7 +1033,7 @@ function DocumentWorkspace({ collab, initialBlocks, lists, name, title, author, 
 					),
 				},
 				{ id: "close", label: "Close", icon: X, panel: <p className="text-sm text-muted-foreground">Choose the document tab to return to the text.</p> },
-						{ id: "history", label: "Version History", icon: History, panel: history ? <HistoryPanel workspacePath={history.workspacePath} rel={history.rel} readOnly={readOnly} /> : null },
+						{ id: "history", label: "Version History", icon: History, panel: history ? <HistoryPanel workspacePath={history.workspacePath} rel={history.rel} readOnly={readOnly} onRestored={() => void reload()} /> : null },
 					]}
 		/>
 	);
@@ -948,6 +1091,8 @@ function DocumentWorkspace({ collab, initialBlocks, lists, name, title, author, 
 					copyOutline={() => void copyOutline()}
 					makeTask={() => void makeTask()}
 					taskMade={taskMade}
+					makeTasks={() => void makeTasks()}
+					tasksNote={tasksNote}
 					outlineCopied={outlineCopied}
 					comments={{ open: comments.open, count: comments.count, canComment, start: comments.start, toggle: comments.toggle, next: comments.next, previous: comments.previous }}
 					pickImage={pickImage}
@@ -960,7 +1105,10 @@ function DocumentWorkspace({ collab, initialBlocks, lists, name, title, author, 
 							const captions = blocks.map((b) => textOfBlocks([{ ...b, children: [] }]).trim()).filter((t) => /^(Figure|Table) [0-9]+/.test(t)).map((t) => /^(Figure|Table) [0-9]+/.exec(t)![0]);
 							return [...captions, ...headingsOf(blocks).map((h) => h.text)];
 						},
-						citations: src.sources.map((s, i) => ({ label: `${s.author} ${s.year}`, text: citation(s, src.style, i + 1) })),
+						citations: () => {
+							const order = listOrder(src.sources, "IEEE", citedOrder(editor.prosemirrorState.doc));
+							return src.sources.map((s) => ({ id: s.id, label: `${s.author} ${s.year}`, text: citation(s, src.style, order.indexOf(s) + 1) }));
+						},
 						openSources: () => setDialog("sources"),
 						openMerge: () => setDialog("merge"),
 						openNotes: () => setDialog("notes"),
@@ -1080,11 +1228,13 @@ function DocumentWorkspace({ collab, initialBlocks, lists, name, title, author, 
 										}
 									}}
 									className={cn("doc-page relative shrink-0 text-black", view.marks && "doc-marks", view.dark && "doc-dark", page.dropCap && "doc-dropcap", page.hyphenate && "doc-hyphen", page.banded && "doc-banded")}
+									// hyphens: auto needs a language to pick a dictionary from (the app is English; the browser's own dictionaries decide what breaks)
+									lang="en"
 									style={
 										{
-											width: mode === "edit" ? widthPx : Math.min(widthPx, 920),
-											minHeight: paged ? pages * heightPx + (pages - 1) * PAGE_GAP : mode === "edit" ? pages * heightPx : undefined,
-											padding: mode === "edit" ? `${(paged ? area.top : box.top) * PX_PER_PT}px ${box.right * PX_PER_PT}px ${box.bottom * PX_PER_PT}px ${box.left * PX_PER_PT}px` : "48px 56px",
+											width: mode === "edit" ? deskPx : Math.min(widthPx, 920),
+											minHeight: paged ? down - PAGE_GAP : mode === "edit" ? pages * heightPx : undefined,
+											padding: mode === "edit" ? `${(paged ? area.top : box.top) * PX_PER_PT}px ${box.right * PX_PER_PT + insetPx}px ${box.bottom * PX_PER_PT}px ${box.left * PX_PER_PT + insetPx}px` : "48px 56px",
 											"--doc-font": fontStack(fileLayout?.font || "Calibri"),
 											"--doc-size": fileLayout?.size ? `${fileLayout.size}pt` : undefined,
 											"--doc-ls": String(page.spacing),
@@ -1103,27 +1253,26 @@ function DocumentWorkspace({ collab, initialBlocks, lists, name, title, author, 
 									)}
 									{/* The sheets, behind the text */}
 									{paged ? (
-										Array.from({ length: pages }, (_, i) => (
-											<div key={i} aria-hidden data-sheet={i + 1} className="pointer-events-none absolute right-0 left-0 bg-white bg-[length:100%_100%] shadow-md ring-1 ring-black/10" style={{ top: i * (heightPx + PAGE_GAP), height: heightPx, ...(page.border ? { outline: "1px solid #444", outlineOffset: -18 } : {}), backgroundImage: fileMargins && margins.get(i + 1) ? `url(${margins.get(i + 1)})` : undefined }} />
+										sheetBoxes.map((b, i) => (
+											<div key={i} aria-hidden data-sheet={i + 1} className="pointer-events-none absolute bg-white bg-[length:100%_100%] shadow-md ring-1 ring-black/10" style={{ ...sheetPlace(b, i), ...(page.border ? { outline: "1px solid #444", outlineOffset: -18 } : {}), backgroundImage: fileMargins && margins.get(i + 1) ? `url(${margins.get(i + 1)})` : undefined }} />
 										))
 									) : (
 										<div aria-hidden className="pointer-events-none absolute inset-0 bg-white shadow-md ring-1 ring-black/10" />
 									)}
 									{mode === "edit" &&
 										!fileMargins &&
-										Array.from({ length: pages }, (_, i) => {
-											const top = i * (heightPx + PAGE_GAP);
+										sheetBoxes.map((b, i) => {
 											return (
-												<div key={i} className="pointer-events-none absolute right-0 left-0 z-10 text-[10pt] text-neutral-600" style={{ top, height: heightPx, paddingInline: box.left * PX_PER_PT }}>
+												<div key={i} className="pointer-events-none absolute z-10 text-[10pt] text-neutral-600" style={{ ...sheetPlace(b, i), paddingInline: b.left * PX_PER_PT }}>
 													{textFor(hf, "header", i) && (
-														<div className="absolute right-0 left-0 flex justify-between gap-4" style={{ top: 0.5 * 72 * PX_PER_PT, paddingInline: box.left * PX_PER_PT }}>
+														<div className="absolute right-0 left-0 flex justify-between gap-4" style={{ top: 0.5 * 72 * PX_PER_PT, paddingInline: b.left * PX_PER_PT }}>
 															{zones(textFor(hf, "header", i)).map((z, k) => (
 																<span key={k}>{z}</span>
 															))}
 														</div>
 													)}
 													{(textFor(hf, "footer", i) || hf.pageNumbers) && (
-														<div className="absolute right-0 left-0 flex justify-between" style={{ bottom: 0.5 * 72 * PX_PER_PT, paddingInline: box.left * PX_PER_PT }}>
+														<div className="absolute right-0 left-0 flex justify-between" style={{ bottom: 0.5 * 72 * PX_PER_PT, paddingInline: b.left * PX_PER_PT }}>
 															{zones(textFor(hf, "footer", i)).map((z, k) => (
 																<span key={k}>{z}</span>
 															))}
@@ -1158,10 +1307,11 @@ function DocumentWorkspace({ collab, initialBlocks, lists, name, title, author, 
 					}}
 				/>
 			)}
-			{dialog === "compare" && history && <CompareDialog workspacePath={history.workspacePath} rel={history.rel} others={history.others ?? []} lines={() => textOfBlocks(editor.document as never).split(String.fromCharCode(10))} onMark={(c) => { const view = editor.prosemirrorView!; const { tr, marked } = applyComparison(view.state, c, reviewStore.author || "Reviewer"); view.dispatch(tr); return marked; }} onClose={() => setDialog(null)} />}
+			{dialog === "compare" && history && <CompareDialog workspacePath={history.workspacePath} rel={history.rel} lastSeen={lastSeen} others={history.others ?? []} lines={() => textOfBlocks(editor.document as never).split(String.fromCharCode(10))} onMark={(c) => { const view = editor.prosemirrorView!; const { tr, marked } = applyComparison(view.state, c, reviewStore.author || "Reviewer"); view.dispatch(tr); return marked; }} onClose={() => setDialog(null)} />}
 			{dialog === "accessibility" && (
 				<AccessibilityDialog
 					blocks={() => editor.document as unknown as BlockLike[]}
+					fixBlock={(id, patch) => editor.updateBlock(id, patch as never)}
 					goTo={(id) => {
 						setDialog(null);
 						editor.setTextCursorPosition(id, "start");
@@ -1170,6 +1320,7 @@ function DocumentWorkspace({ collab, initialBlocks, lists, name, title, author, 
 					onClose={() => setDialog(null)}
 				/>
 			)}
+			<style ref={sectionStyle} />
 			<style>{`${tableStyleCss(styleList)}\n${noteCss(noteFormats)}`}</style>
 			{dialog === "sectionHeader" && parseSection(a.fmt.section) && <SectionHeaderDialog spec={parseSection(a.fmt.section)!} onApply={(change) => a.setSection(change)} onClose={() => setDialog(null)} />}
 			{dialog === "control" &&

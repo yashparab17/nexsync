@@ -6,7 +6,7 @@ import type * as Y from "yjs";
 
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogFooter, DialogHeading } from "@/components/ui/dialog";
-import { bibliography, mailMerge, parseCsv, type CitationStyle, type Source } from "@/features/office/documents/lib/documentReferences";
+import { bibliography, citedOrder, listOrder, mailMerge, parseCsv, readSources, referenceValue, refreshCitations, type CitationStyle, type Source } from "@/features/office/documents/lib/documentReferences";
 import { getTasks } from "@/lib/tauri";
 import type { documentSchema } from "@/features/office/documents/lib/documentSchema";
 
@@ -19,7 +19,7 @@ export const STYLE_NAMES: CitationStyle[] = ["APA", "MLA", "Chicago", "IEEE"];
 // The sources are kept in the shared document, so everyone who has it open cites from the same list
 export function useSources(doc: Y.Doc): { sources: Source[]; style: CitationStyle; setStyle: (s: CitationStyle) => void; add: (s: Omit<Source, "id">) => void; remove: (id: string) => void } {
 	const map = doc.getMap<Source | string>("sources");
-	const read = () => ({ sources: [...map.entries()].filter(([k]) => k !== "$style").map(([, v]) => v as Source), style: (map.get("$style") as CitationStyle) || "APA" });
+	const read = () => readSources(map);
 	const [state, setState] = useState(read);
 	useEffect(() => {
 		const f = () => setState(read());
@@ -48,7 +48,10 @@ export function SourcesDialog({ doc, editor, onClose }: { doc: Y.Doc; editor: Ed
 				<DialogHeading icon={<Library className="size-6" />} title="Sources" />
 				<label className="flex items-center gap-2">
 					Style
-					<select aria-label="Citation style" value={style} onChange={(e) => setStyle(e.target.value as CitationStyle)} className="h-8 border bg-background px-1">
+					<select aria-label="Citation style" value={style} onChange={(e) => {
+							setStyle(e.target.value as CitationStyle);
+							refreshCitations(editor.prosemirrorView, doc.getMap("sources"));
+						}} className="h-8 border bg-background px-1">
 						{STYLE_NAMES.map((s) => (
 							<option key={s}>{s}</option>
 						))}
@@ -88,7 +91,10 @@ export function SourcesDialog({ doc, editor, onClose }: { doc: Y.Doc; editor: Ed
 						isDisabled={sources.length === 0}
 						onPress={() => {
 							const at = editor.getTextCursorPosition().block;
-							editor.insertBlocks([{ type: "heading", props: { level: 1 }, content: style === "MLA" ? "Works Cited" : style === "APA" ? "References" : "Bibliography" }, ...bibliography(sources, style).map((t) => ({ type: "paragraph", content: t }))] as never, at, "after");
+							const cited = citedOrder(editor.prosemirrorState.doc);
+							const list = listOrder(sources, style, cited);
+							const lines = bibliography(sources, style, cited).map((text, i) => ({ type: "paragraph", content: [{ type: "text", text, styles: { contentControl: referenceValue(list[i].id) } }] }));
+							editor.insertBlocks([{ type: "heading", props: { level: 1 }, content: style === "MLA" ? "Works Cited" : style === "APA" ? "References" : "Bibliography" }, ...lines] as never, at, "after");
 							onClose();
 						}}
 					>
@@ -111,7 +117,10 @@ export function MergeDialog({ editor, workspacePath, onClose }: { editor: Editor
 		<Dialog isOpen onOpenChange={(o) => !o && onClose()} className="max-w-lg">
 			<div className="space-y-3 text-sm">
 				<DialogHeading icon={<Mail className="size-6" />} title="Merge from Data" />
-				<p>Write {"{{field}}"} where a value goes, then paste the rows as CSV with the field names on the first line. The merged copies are added after the document, each on its own page.</p>
+				<p>Write {"{{field}}"} where a value goes, then paste the rows as CSV with the field names on the first line. The merged copies are added after the document, each on its own page. {"{{AddressBlock}}"} fills a mailing address from the columns name (or first and last), street or address, address2, city, region or state, postcode or zip, and country.</p>
+				<Button variant="outline" onPress={() => editor.insertInlineContent(["{{AddressBlock}}"])}>
+					Insert address block
+				</Button>
 				<textarea aria-label="Data" rows={6} value={csv} onChange={(e) => setCsv(e.target.value)} placeholder={"name,city\nAna,Paris"} className="w-full border bg-background p-2 font-mono text-[13px] outline-none focus-visible:ring-2 focus-visible:ring-ring" />
 				{workspacePath && (
 					<Button

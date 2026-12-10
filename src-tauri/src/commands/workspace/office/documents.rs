@@ -589,9 +589,10 @@ pub fn inspect_bytes(name: &str, bytes: &[u8], password: Option<&str>) -> Result
 /// The document the editor's HTML stands for. With the file it came from (`source`), that file is brought up to date with the text, so
 /// the styles, sections, headers and footers the editor does not hold are still there; without one it is made from the HTML alone.
 fn build_document(html: &str, title: &str, author: &str, layout: Option<&Layout>, source: Option<&str>) -> Result<wordcraft_doc::Document, String> {
-    let page = format!("<!doctype html><html><head><meta charset=\"utf-8\"><title>{}</title></head><body>{html}</body></html>", escape(title));
+    let page = format!("<!doctype html><html><head><meta charset=\"utf-8\"><title>{}</title></head><body>{}</body></html>", escape(title), super::styles::mark_directions(&super::wrap::stand_in_shapes(html)));
     let mut edited = wordcraft_formats::import("html", page.as_bytes()).ok_or("The document could not be read.")??;
     // The style each paragraph was given in the editor (see `styles`)
+    let directions = super::styles::take_direction_markers(&mut edited);
     let chosen = super::styles::take_markers(&mut edited);
     let (note_at, note_ids, char_ranges, control_ranges) = super::notes::take_markers(&mut edited);
     let breaks = super::sections::take_markers(&mut edited);
@@ -615,6 +616,7 @@ fn build_document(html: &str, title: &str, author: &str, layout: Option<&Layout>
         super::styles::apply(&mut doc, &l.styles);
     }
     super::styles::settle(&mut doc, &chosen);
+    super::styles::settle_directions(&mut doc, &directions);
     super::styles::settle_tables(&mut doc, &table_styles);
     super::styles::settle_chars(&mut doc, &char_ranges, layout.is_some_and(|l| l.char_markers));
     super::sections::settle(&mut doc, &breaks);
@@ -950,7 +952,7 @@ pub async fn office_inspect(app_handle: tauri::AppHandle, path: String, rel: Str
 mod tests {
     #[test]
     fn a_pdf_embeds_the_fonts_it_uses_so_it_reads_the_same_on_any_computer() {
-        let _ = crate::lab::fonts::load_fonts();
+        let _ = super::super::fonts::load_fonts();
         let pdf = export("pdf", "<p>Embedded words</p>", "T", "", None).unwrap();
         let text = String::from_utf8_lossy(&pdf);
         assert!(text.contains("/FontFile"), "no font program in the PDF");
@@ -990,6 +992,40 @@ mod tests {
     /// The blocks a file opens as, written out, for looking through
     fn json(i: &Imported) -> String {
         serde_json::to_string(&i.blocks).unwrap()
+    }
+
+    /// Times what Open and Save do on a document of about 500 pages; run with `--nocapture` to see the numbers
+    #[test]
+    fn large_document_open_save_budget() {
+        use std::time::Instant;
+        let _ = super::super::fonts::load_fonts();
+        let words = "the quick brown fox jumps over a lazy dog while reading several quarterly reports ".repeat(7);
+        let mut html = String::new();
+        for i in 0..3000 {
+            if i % 25 == 0 {
+                html.push_str(&format!("<h1>Chapter {}</h1>", i / 25));
+            }
+            html.push_str(&format!("<p>{words}{i}</p>"));
+            if i % 100 == 50 {
+                html.push_str("<table><tr><th>A</th><th>B</th></tr><tr><td>1</td><td>2</td></tr></table>");
+            }
+            if i % 150 == 75 {
+                html.push_str("<p><img src=\"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==\" alt=\"Chart\" width=\"200\"></p>");
+            }
+        }
+        let t = Instant::now();
+        let bytes = export("docx", &html, "Big", "A", None).unwrap();
+        let save = t.elapsed();
+        let t = Instant::now();
+        let imported = import("big.docx", &bytes, None).unwrap();
+        let open = t.elapsed();
+        let t = Instant::now();
+        let (doc, ..) = open_bytes("big.docx", &bytes, None).unwrap();
+        let pages = wordcraft_layout::layout(&doc, &mut wordcraft_layout::LayoutCache::new(), &wordcraft_layout::LayoutOptions::default()).pages.len();
+        let laid = t.elapsed();
+        println!("large doc: {} words, {} blocks, {} bytes, {pages} pages; save {save:?}, open {open:?}, read+layout {laid:?}", imported.inspect.words, imported.blocks.len(), bytes.len());
+        assert!(pages > 300, "only {pages} pages");
+        assert!(save.as_secs() < 60 && open.as_secs() < 60 && laid.as_secs() < 60);
     }
 
     #[test]
@@ -1424,7 +1460,7 @@ mod tests {
     fn a_shape_drawn_in_the_editor_is_the_files_own_shape_and_comes_back_as_a_picture_of_it() {
         let png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
         let alt = format!("{}ellipse|#fde68a{}Shape", '\u{E010}', '\u{E011}');
-        let html = format!("<p><img src=\"{png}\" alt=\"{alt}\" width=\"200\"></p><p>After</p>");
+        let html = format!("<p><img src=\"{png}\" alt=\"{alt}\" width=\"200\" height=\"100\"></p><p>After</p>");
         let bytes = export("docx", &html, "T", "", None).unwrap();
         let body = part(&bytes, "word/document.xml");
         assert!(body.contains("prst=\"ellipse\""), "an ellipse the file knows: {body}");
@@ -1433,6 +1469,14 @@ mod tests {
         let back = json(&import("s.docx", &bytes, None).unwrap());
         assert!(back.contains("data:image/svg+xml"), "{back}");
         assert!(back.contains("ellipse|#fde68a"), "{back}");
+        // Saved again as the editor sends it back (the picture's address, name and width), it is still that shape
+        let opened = import("s.docx", &bytes, None).unwrap();
+        let picture = &opened.blocks.iter().find(|b| b["type"] == "image").unwrap()["props"];
+        let html = format!("<p><img src=\"{}\" alt=\"{}\" width=\"{}\"></p><p>After</p>", picture["url"].as_str().unwrap(), picture["name"].as_str().unwrap(), picture["previewWidth"]);
+        let again = part(&export("docx", &html, "T", "", None).unwrap(), "word/document.xml");
+        assert!(again.contains("prst=\"ellipse\"") && (again.contains("FDE68A") || again.contains("fde68a")), "{again}");
+        let extent = |xml: &str| xml[xml.find("<wp:extent").unwrap()..].split("/>").next().unwrap().to_string();
+        assert_eq!(extent(&again), extent(&body));
     }
 
     #[test]
@@ -1666,6 +1710,36 @@ mod tests {
         let e = import("bomb.docx", buf.get_ref(), None).unwrap_err();
         assert!(e.message.contains("unpacks to far more"), "{}", e.message);
         assert!(export("exe", "<p>x</p>", "t", "a", None).is_err());
+    }
+
+    fn document_xml(bytes: Vec<u8>) -> String {
+        use std::io::Read;
+        let mut body = String::new();
+        zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap().by_name("word/document.xml").unwrap().read_to_string(&mut body).unwrap();
+        body
+    }
+
+    #[test]
+    fn the_accessibility_fixes_reach_the_saved_file_as_alt_text_and_a_repeating_header_row() {
+        let png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
+        let html = format!("<p><img src=\"{png}\" alt=\"A red dot\" width=\"100\"></p><table><tr><th>A</th><th>B</th></tr><tr><td>1</td><td>2</td></tr></table>");
+        let xml = document_xml(export("docx", &html, "T", "", None).unwrap());
+        assert!(xml.contains("descr=\"A red dot\""), "picture description is not wp:docPr descr: {xml}");
+        assert_eq!(xml.matches("<w:tblHeader").count(), 1, "only the first row repeats as a header: {xml}");
+    }
+
+    #[test]
+    fn a_paragraph_direction_is_written_as_bidi_and_comes_back() {
+        let html = "<p data-direction=\"rtl\">\u{5E9}\u{5DC}\u{5D5}\u{5DD}</p><p data-direction=\"ltr\">Left</p><p>Plain</p><ul><li dir=\"rtl\"><p>item</p></li></ul>";
+        let bytes = export("docx", html, "T", "", None).unwrap();
+        let xml = document_xml(bytes.clone());
+        assert_eq!(xml.matches("<w:bidi/>").count(), 2, "{xml}");
+        assert_eq!(xml.matches("<w:bidi w:val=\"0\"/>").count(), 1, "{xml}");
+        assert!(!xml.contains('\u{E00E}') && !xml.contains('\u{E00F}'), "a marker leaked into the file");
+        let blocks = import("d.docx", &bytes, None).unwrap().blocks;
+        let dirs: Vec<_> = blocks.iter().map(|b| b["props"]["direction"].as_str().unwrap_or("")).collect();
+        assert_eq!(dirs, ["rtl", "ltr", "", "rtl"], "{blocks:?}");
+        assert!(!json(&import("d.docx", &bytes, None).unwrap()).contains('\u{E00E}'));
     }
 
     #[test]

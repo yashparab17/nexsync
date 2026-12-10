@@ -6,8 +6,11 @@
 //! A shape the editor drew is a picture whose alt text starts `U+E010 kind|#rrggbb U+E011`; it becomes the file's own shape (a preset
 //! geometry with a fill and an outline), which Word and other programs can edit. A file's shapes come back as the same kind of picture.
 
-use std::sync::Arc;
+use std::borrow::Cow;
+use std::sync::{Arc, LazyLock};
 
+use base64::prelude::{Engine, BASE64_STANDARD};
+use regex::{Captures, Regex};
 use wordcraft_doc::fill::Fill;
 use wordcraft_doc::para::{Anchor, Float, FloatAlign, ShapeKind, Wrap, WrapText};
 use wordcraft_doc::props::Rgb;
@@ -17,6 +20,7 @@ const OPEN: char = '\u{E00E}';
 const CLOSE: char = '\u{E00F}';
 const SHAPE_OPEN: char = '\u{E010}';
 const SHAPE_CLOSE: char = '\u{E011}';
+const BLANK_PNG: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
 
 /// The editor's name for a shape kind and the file's
 const KINDS: [(&str, ShapeKind); 6] = [("rect", ShapeKind::Rectangle), ("round", ShapeKind::RoundedRectangle), ("ellipse", ShapeKind::Ellipse), ("triangle", ShapeKind::Triangle), ("arrow", ShapeKind::Arrow), ("line", ShapeKind::Line)];
@@ -102,6 +106,28 @@ fn settle_blocks(blocks: &mut [Arc<Block>]) {
 /// Floats the pictures the editor wrapped text round, and takes the markers off every picture's alt text
 pub fn settle(doc: &mut Document) {
     settle_blocks(&mut doc.body);
+}
+
+/// WordCraft's HTML reader takes no SVG and would keep only a shape picture's alt text. Each one gets a blank PNG in its place, which
+/// [`settle`] turns into the shape, with the height that keeps the SVG's proportions at the width the editor gives.
+pub fn stand_in_shapes(html: &str) -> Cow<'_, str> {
+    static TAG: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"<img\b(?:[^>"']|"[^"]*"|'[^']*')*>"#).unwrap());
+    static SRC: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"\ssrc="data:image/svg\+xml;base64,([A-Za-z0-9+/=]*)""#).unwrap());
+    static SIZE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^<svg [^>]*?width='([0-9.]+)' height='([0-9.]+)'").unwrap());
+    static WIDTH: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"\swidth="([0-9.]+)""#).unwrap());
+    TAG.replace_all(html, |tag: &Captures| {
+        let tag = &tag[0];
+        let size = || {
+            let svg = String::from_utf8(BASE64_STANDARD.decode(&SRC.captures(tag)?[1]).ok()?).ok()?;
+            let c = SIZE.captures(&svg)?;
+            Some((c[1].parse::<f32>().ok()?, c[2].parse::<f32>().ok()?))
+        };
+        let Some((w, h)) = size().filter(|_| tag.contains(SHAPE_OPEN)) else { return tag.to_string() };
+        // The SVG is sized in points, the HTML in pixels
+        let width = WIDTH.captures(tag).and_then(|c| c[1].parse::<f32>().ok()).unwrap_or(w * 4.0 / 3.0);
+        let blank = format!(" src=\"{BLANK_PNG}\" width=\"{width}\" height=\"{}\"", width * h / w);
+        SRC.replace(&WIDTH.replace(tag, ""), blank.as_str()).into_owned()
+    })
 }
 
 /// A shape of the file drawn as a picture for the editor: the same figures the editor draws, as an SVG

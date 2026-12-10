@@ -4,13 +4,14 @@ import { useEffect, useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogFooter, DialogHeading } from "@/components/ui/dialog";
 import { compareLines, type Comparison } from "@/features/office/documents/lib/documentReview";
+import { versionBefore } from "@/features/office/documents/lib/lastVisit";
 import { listFileVersions } from "@/lib/tauri";
 import { officeFileLines, officeVersionLines } from "@/features/office/lib/api";
 import type { FileVersion } from "@/types/workspace";
 
 // Compare: the open document against one of its saved versions, or against another document of the workspace, paragraph by paragraph and word by word. What the version had and the
 // document no longer has is struck through in red; what the document has and the version did not is underlined in green.
-export default function CompareDialog({ workspacePath, rel, others, lines, onMark, onClose }: { workspacePath: string; rel: string; others: { name: string; rel: string }[]; lines: () => string[]; onMark?: (comparison: Comparison) => number; onClose: () => void }) {
+export default function CompareDialog({ workspacePath, rel, others, lines, onMark, onClose, lastSeen }: { workspacePath: string; rel: string; others: { name: string; rel: string }[]; lastSeen?: number | null; lines: () => string[]; onMark?: (comparison: Comparison) => number; onClose: () => void }) {
 	const [against, setAgainst] = useState<"version" | "file">("version");
 	const [file, setFile] = useState(others[0]?.rel ?? "");
 	const [versions, setVersions] = useState<FileVersion[] | null>(null);
@@ -21,11 +22,13 @@ export default function CompareDialog({ workspacePath, rel, others, lines, onMar
 	useEffect(() => {
 		listFileVersions(workspacePath, rel.replace(/^\/+/, "")).then((v) => (setVersions(v), setId(v[0]?.id ?? null)), () => setProblem("The versions could not be listed."));
 	}, [workspacePath, rel]);
-	const run = async () => {
-		if (against === "version" ? id === null : !file) return;
+	const since = lastSeen && versions ? versionBefore(versions, lastSeen) : undefined;
+	const run = async (pick?: number) => {
+		const vid = pick ?? id;
+		if (against === "version" ? vid === null : !file) return;
 		try {
 			setProblem(null);
-			const before = against === "version" ? await officeVersionLines(workspacePath, id as number, ext) : await officeFileLines(workspacePath, file.replace(/^\/+/, ""));
+			const before = against === "version" ? await officeVersionLines(workspacePath, vid as number, ext) : await officeFileLines(workspacePath, file.replace(/^\/+/, ""));
 			setResult(compareLines(before, lines()));
 		} catch (e) {
 			setResult(null);
@@ -52,6 +55,11 @@ export default function CompareDialog({ workspacePath, rel, others, lines, onMar
 						<Button onPress={() => void run()}>Compare</Button>
 					</div>
 				)}
+				{against === "version" && lastSeen && versions && versions.length > 0 && (since ? (
+					<Button variant="outline" onPress={() => { setId(since.id); void run(since.id); }}>Since I was last here ({new Date(lastSeen).toLocaleString()})</Button>
+				) : (
+					<p>No saved version from before your last visit.</p>
+				))}
 				{against === "version" && versions && versions.length === 0 && <p>No saved versions yet. One is kept at each save.</p>}
 				{against === "version" && versions && versions.length > 0 && (
 					<div className="flex items-center gap-2">

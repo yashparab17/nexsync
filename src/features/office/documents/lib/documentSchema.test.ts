@@ -33,3 +33,13 @@ describe("documentSchema", () => {
 		expect(blocks.map((b) => b.type)).toEqual(["heading", "bulletListItem", "bulletListItem", "table"]);
 	});
 });
+
+describe("paragraph direction", () => {
+	it("is a block property that follows the text until set", () => {
+		const editor = BlockNoteEditor.create({ schema: documentSchema });
+		const [b] = editor.tryParseHTMLToBlocks("<p>مرحبا</p>");
+		expect((b.props as Record<string, unknown>).direction).toBe("");
+		editor.replaceBlocks(editor.document, [{ type: "paragraph", props: { direction: "rtl" }, content: "שלום" }] as never);
+		expect((editor.document[0].props as Record<string, unknown>).direction).toBe("rtl");
+	});
+});

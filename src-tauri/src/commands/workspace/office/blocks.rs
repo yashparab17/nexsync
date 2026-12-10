@@ -291,6 +291,9 @@ impl Conv<'_> {
         if !spec.is_empty() {
             props.insert("sectionBreak".into(), json!(spec));
         }
+        if let Some(b) = p.props.bidi.or(r.bidi.then_some(true)) {
+            props.insert("direction".into(), json!(if b { "rtl" } else { "ltr" }));
+        }
         if let Some(id) = style {
             props.insert("styleId".into(), json!(id));
         }

@@ -1,7 +1,8 @@
 // Small document operations that are plain data transformations: sorting a table, a table of contents, figure captions, and
 // smart quotes as the person types.
 
-import { Plugin } from "@tiptap/pm/state";
+import { isReference } from "@/features/office/documents/lib/documentReferences";
+import { Plugin, PluginKey, type EditorState, type Transaction } from "@tiptap/pm/state";
 
 import { CLOSE, OPEN, parseNoteValue } from "@/features/office/documents/lib/documentNotes";
 
@@ -130,8 +131,37 @@ export function setAutoCorrect(on: boolean) {
 	}
 }
 
-export const smartQuotesPlugin = new Plugin({
+// The last replacement: where it ends, what went in, and what was typed (Backspace right after puts that back)
+type Correction = { pos: number; inserted: string; original: string };
+
+// ponytail: only the latest correction is remembered; a list would let Backspace undo several in a row
+const correctionKey = new PluginKey<Correction | null>("docCorrection");
+
+// The transaction that turns the correction just made back into the typed text, or null when the cursor has moved off it
+export function undoCorrection(state: EditorState): Transaction | null {
+	const c = correctionKey.getState(state);
+	const { selection } = state;
+	if (!c || !selection.empty || selection.from !== c.pos) return null;
+	const start = c.pos - c.inserted.length;
+	if (start < 0 || state.doc.textBetween(start, c.pos, undefined, "￼") !== c.inserted) return null;
+	return state.tr.insertText(c.original, start, c.pos).setMeta(correctionKey, null);
+}
+
+export const smartQuotesPlugin = new Plugin<Correction | null>({
+	key: correctionKey,
+	state: {
+		init: () => null,
+		// Any change or cursor move that is not a correction forgets the last one
+		apply: (tr, prev) => (tr.getMeta(correctionKey) !== undefined ? tr.getMeta(correctionKey) : tr.docChanged || tr.selectionSet ? null : prev),
+	},
 	props: {
+		handleKeyDown(view, event) {
+			if (event.key !== "Backspace" || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return false;
+			const tr = undoCorrection(view.state);
+			if (!tr) return false;
+			view.dispatch(tr);
+			return true;
+		},
 		handleTextInput(view, from, to, text) {
 			if (text.length !== 1 || !autoCorrectOn()) return false;
 			const $from = view.state.doc.resolve(from);
@@ -139,13 +169,16 @@ export const smartQuotesPlugin = new Plugin({
 			const typed = $from.parent.textBetween(0, $from.parentOffset, undefined, "￼");
 			const fix = from === to ? autoCorrect(typed, text) : null;
 			if (fix) {
-				view.dispatch(view.state.tr.insertText(fix.insert, from - fix.remove, to));
+				const start = from - fix.remove;
+				const original = view.state.doc.textBetween(start, from, undefined, "￼") + text;
+				view.dispatch(view.state.tr.insertText(fix.insert, start, to).setMeta(correctionKey, { pos: start + fix.insert.length, inserted: fix.insert, original }));
 				return true;
 			}
 			if (text !== '"' && text !== "'") return false;
 			const q = smartQuote(text, $from.parent.textBetween(0, $from.parentOffset, undefined, "\ufffc"));
 			if (!q) return false;
-			view.dispatch(view.state.tr.insertText(q, from, to));
+			const tr = view.state.tr.insertText(q, from, to);
+			view.dispatch(from === to ? tr.setMeta(correctionKey, { pos: from + q.length, inserted: q, original: text }) : tr);
 			return true;
 		},
 	},
@@ -171,7 +204,8 @@ export function forFile(html: string): string {
 	// Words in a content control are wrapped the same way, with the control's set-up in the first marker (read in `controls.rs`)
 	d.body.querySelectorAll<HTMLElement>("[data-control]").forEach((el) => {
 		const spec = el.dataset.control ?? "";
-		if (!spec || /[\uE000-\uE00D]/.test(spec)) return el.replaceWith(...Array.from(el.childNodes));
+		// A citation is plain text in the file.
+		if (!spec || isReference(spec) || /[\uE000-\uE00D]/.test(spec)) return el.replaceWith(...Array.from(el.childNodes));
 		el.prepend(d.createTextNode(`\uE00B${spec}\uE00C`));
 		el.append(d.createTextNode("\uE00D"));
 	});

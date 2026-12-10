@@ -29,7 +29,7 @@ export const TICKED = "\u2612";
 export const UNTICKED = "\u2610";
 
 const toHex = (t: string) => Array.from(new TextEncoder().encode(t), (b) => b.toString(16).padStart(2, "0")).join("");
-function fromHex(h: string): string | null {
+export function parseHex(h: string): string | null {
 	if (h.length % 2 || !/^[0-9a-f]*$/i.test(h)) return null;
 	try {
 		return new TextDecoder("utf-8", { fatal: true }).decode(Uint8Array.from(h.match(/../g) ?? [], (x) => Number.parseInt(x, 16)));
@@ -41,10 +41,10 @@ function fromHex(h: string): string | null {
 export function parseControl(s: string): ControlSpec | null {
 	const [kind, title = "", tag = "", items = "", state = ""] = s.split("|");
 	if (!CONTROL_KINDS.some(([k]) => k === kind)) return null;
-	const t = fromHex(title);
-	const g = fromHex(tag);
+	const t = parseHex(title);
+	const g = parseHex(tag);
 	if (t === null || g === null) return null;
-	return { kind: kind as ControlKind, title: t, tag: g, items: items ? items.split(",").map((i) => fromHex(i) ?? "") : [], state };
+	return { kind: kind as ControlKind, title: t, tag: g, items: items ? items.split(",").map((i) => parseHex(i) ?? "") : [], state };
 }
 
 export const formatControl = (c: ControlSpec): string => `${c.kind}|${toHex(c.title)}|${toHex(c.tag)}|${c.items.map(toHex).join(",")}|${c.state}`;

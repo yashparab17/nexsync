@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 
-import { snippet } from "@/features/shell/components/WorkspaceSearch";
+import { snippet, withFind } from "@/features/shell/components/WorkspaceSearch";
+
+describe("withFind", () => {
+	it("adds the words to a Documents route only", () => {
+		expect(withFind("/workspace/office/documents?open=%2Fa.docx", "big plan")).toBe("/workspace/office/documents?open=%2Fa.docx&find=big%20plan");
+		expect(withFind("/workspace/notes?open=%2Fa.md", "x")).toBe("/workspace/notes?open=%2Fa.md");
+	});
+});
 
 describe("snippet", () => {
 	it("returns text around the first match", () => {

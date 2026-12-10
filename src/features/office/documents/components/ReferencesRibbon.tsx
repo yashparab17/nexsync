@@ -1,7 +1,7 @@
 // The References and Mailings tabs of the document ribbon: contents, notes, captions, cross-references, an index, sources and
 // citations, and mail merge.
 
-import { FileText, Image as ImageIcon, Library, Link as LinkIcon, ListOrdered, Mail, Quote, StickyNote, Table as TableIcon, Tag } from "lucide-react";
+import { FileText, Image as ImageIcon, Library, Link as LinkIcon, ListOrdered, Mail, Quote, RefreshCw, StickyNote, Table as TableIcon, Tag } from "lucide-react";
 import { useState } from "react";
 
 import { Big, Group, MenuItem, MenuTitle, Rows, Small } from "@/features/office/shared/Ribbon";
@@ -36,7 +36,7 @@ export interface ReferencesProps {
 	// Things in the document other places can point at: headings and captions
 	crossRefs: () => string[];
 	// The sources, each with the text its citation puts in the document
-	citations: { label: string; text: string }[];
+	citations: () => { id: string; label: string; text: string }[];
 	openSources: () => void;
 	openMerge: () => void;
 	openNotes: () => void;
@@ -91,10 +91,13 @@ export default function ReferencesRibbon({ tab, a, readOnly: ro, crossRefs, cita
 					menu={
 						<>
 							<MenuTitle>Cite</MenuTitle>
-							{citations.length === 0 ? <MenuItem label="Add a source first" disabled onPress={() => {}} /> : citations.map((c) => <MenuItem key={c.label} label={`${c.label}  ·  ${c.text}`} onPress={() => a.crossRef(c.text)} />)}
+							{citations().length === 0 ? <MenuItem label="Add a source first" disabled onPress={() => {}} /> : citations().map((c) => <MenuItem key={c.id} label={`${c.label}  ·  ${c.text}`} onPress={() => a.insertCitation(c.id, c.text)} />)}
 						</>
 					}
 				/>
+				<Rows>
+					<Small icon={RefreshCw} label="Update Citations" title="Number the citations again in the order they appear" disabled={ro} onPress={a.updateCitations} />
+				</Rows>
 			</Group>
 		</>
 	);

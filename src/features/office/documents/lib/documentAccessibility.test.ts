@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { accessibilityProblems, hasDescription } from "@/features/office/documents/lib/documentAccessibility";
+import { accessibilityProblems, contrastRatio, hasDescription } from "@/features/office/documents/lib/documentAccessibility";
 import type { BlockLike } from "@/features/office/documents/lib/documentFind";
 
 const text = (t: string) => [{ type: "text" as const, text: t, styles: {} }];
@@ -49,6 +49,33 @@ describe("accessibility problems in a document", () => {
 	it("flags blank paragraphs used as spacing, once for a run of them", () => {
 		expect(kinds([para("a", "x"), para("b"), para("c"), para("d"), para("e", "y")])).toEqual(["blank-lines:c"]);
 		expect(kinds([para("a", "x"), para("b"), para("c", "y")])).toEqual([]);
+	});
+
+	it("measures contrast and flags text too faint against its background", () => {
+		expect(contrastRatio("#000", "#ffffff")).toBeCloseTo(21, 0);
+		const run = (id: string, styles: Record<string, string>) => ({ id, type: "paragraph", content: [{ type: "text", text: "Hello", styles }] }) as BlockLike;
+		const out = kinds([
+			run("black", { textColor: "#000000" }),
+			run("grey", { textColor: "#cccccc" }),
+			run("white-on-yellow", { textColor: "#ffffff", backgroundColor: "yellow" }),
+			run("bad", { textColor: "not-a-colour" }),
+			run("big", { textColor: "#888888", fontSize: "24pt" }),
+			run("small", { textColor: "#888888", fontSize: "11pt" }),
+		]);
+		expect(out).toEqual(["contrast:grey", "contrast:white-on-yellow", "contrast:small"]);
+		expect(accessibilityProblems([run("g", { textColor: "rgb(204,204,204)" })])[0].message).toMatch(/Low contrast \(ratio 1\.6:1, needs 4\.5:1\)/);
+	});
+
+	it("offers repairs that give the patch for the editor", () => {
+		const find = (blocks: BlockLike[], kind: string) => accessibilityProblems(blocks).find((p) => p.kind === kind)!.fix!;
+		expect(find([{ id: "i", type: "image", props: { name: "a.png" } } as unknown as BlockLike], "picture").update(" A chart ")).toEqual({ props: { name: "A chart" } });
+		expect(find([heading("a", 1, "A"), heading("b", 3, "B")], "heading-order").update("")).toEqual({ props: { level: 2 } });
+		const table = { type: "tableContent", rows: [] };
+		expect(find([{ id: "t", type: "table", content: table } as unknown as BlockLike], "table-header").update("")).toEqual({ content: { ...table, headerRows: 1 } });
+		const link = { id: "l", type: "paragraph", content: [{ type: "text", text: "see ", styles: {} }, { type: "link", href: "https://www.example.com/a/b", content: text("https://www.example.com/a/b") }] } as BlockLike;
+		const fix = find([link], "link-text");
+		expect(fix.input?.initial).toBe("example.com");
+		expect(fix.update("the accounts")).toEqual({ content: [{ type: "text", text: "see ", styles: {} }, { type: "link", href: "https://www.example.com/a/b", content: [{ type: "text", text: "the accounts", styles: {} }] }] });
 	});
 
 	it("looks inside nested blocks", () => {

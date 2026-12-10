@@ -108,6 +108,8 @@ export function OfficeFrame({
 							key={t.id}
 							type="button"
 							role="tab"
+							id={`ribbon-tab-${t.id}`}
+							aria-controls={tab === t.id && showBody ? "ribbon-panel" : undefined}
 							aria-selected={tab === t.id}
 							tabIndex={tab === t.id ? 0 : -1}
 							onClick={() => {
@@ -139,7 +141,7 @@ export function OfficeFrame({
 					</button>
 				</div>
 				{showBody && (
-					<div role="tabpanel" className="relative z-30 flex h-[100px] shrink-0 items-stretch gap-0.5 overflow-x-auto border-b bg-panel px-2 py-1.5" onMouseDown={(e) => { if (!(e.target as HTMLElement).closest("input,select,textarea")) e.preventDefault(); }} onMouseLeave={() => collapsed && setPeek(false)}>
+					<div role="tabpanel" id="ribbon-panel" aria-labelledby={`ribbon-tab-${tab}`} className="relative z-30 flex h-[100px] shrink-0 items-stretch gap-0.5 overflow-x-auto border-b bg-panel px-2 py-1.5" onMouseDown={(e) => { if (!(e.target as HTMLElement).closest("input,select,textarea")) e.preventDefault(); }} onMouseLeave={() => collapsed && setPeek(false)}>
 						{ribbon}
 					</div>
 				)}

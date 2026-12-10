@@ -4,8 +4,8 @@ import type * as Y from "yjs";
 
 import { changeCase, type CaseKind, DEFAULT_FONT, DEFAULT_SIZE, HIGHLIGHTS, pointsOf, stepSize, STYLES, styleOf, type StyleId } from "@/features/office/documents/lib/documentFormat";
 import { headingsOf, textOfBlocks, type BlockLike } from "@/features/office/documents/lib/documentFind";
-import { equationText, indexEntries, withFormula, type Formula } from "@/features/office/documents/lib/documentReferences";
-import { cropImage, drawShape, type CropMode, type ShapeKind } from "@/features/office/documents/lib/documentObjects";
+import { equationText, indexEntries, withFormula, type Formula, citationValue, refreshCitations } from "@/features/office/documents/lib/documentReferences";
+import { cropImage, drawShape, parseShapeName, SHAPE_FILL, shapeName, type CropMode, type ShapeKind } from "@/features/office/documents/lib/documentObjects";
 import { equationSpec } from "@/features/office/documents/lib/documentControls";
 import { formatSection, NEW_SECTION, sectionStart, type SectionSpec } from "@/features/office/documents/lib/documentSections";
 import { nextNoteId, noteValue, REF_TEXT, type NoteDef } from "@/features/office/documents/lib/documentNotes";
@@ -25,6 +25,7 @@ export interface Fmt {
 	color: string;
 	highlight: string;
 	align: "left" | "center" | "right" | "justify";
+	direction: "" | "rtl" | "ltr";
 	// A look of the gallery (normal, h1...) or the id of a style of the document
 	style: string;
 	list: "bullet" | "number" | "check" | null;
@@ -34,13 +35,15 @@ export interface Fmt {
 	inTable: boolean;
 	headerRow: boolean;
 	inPicture: boolean;
+	// A drawn shape that has a fill (not a line)
+	inShape: boolean;
 	// The table style of the table the caret is in, or empty
 	tableStyle: string;
 	// The page set-up of the section the caret is in when a break started it, else empty (the first section, which the page set-up is)
 	section: string;
 }
 
-const NONE: Fmt = { bold: false, italic: false, underline: false, strike: false, font: DEFAULT_FONT, size: DEFAULT_SIZE, color: "", highlight: "", align: "left", style: "normal", list: null, canNest: false, canUnnest: false, hasSelection: false, inTable: false, headerRow: false, inPicture: false, tableStyle: "", section: "" };
+const NONE: Fmt = { bold: false, italic: false, underline: false, strike: false, font: DEFAULT_FONT, size: DEFAULT_SIZE, color: "", highlight: "", align: "left", direction: "", style: "normal", list: null, canNest: false, canUnnest: false, hasSelection: false, inTable: false, headerRow: false, inPicture: false, inShape: false, tableStyle: "", section: "" };
 
 type AnyBlock = { id: string; type: string; props?: Record<string, unknown>; content?: unknown; children?: AnyBlock[] };
 
@@ -94,7 +97,7 @@ const LISTS = { bullet: "bulletListItem", number: "numberedListItem", check: "ch
 
 // What the ribbon shows about the text the caret is in, kept up to date as the selection and the text change, and the things the
 // ribbon does to it
-export function useDocumentActions(editor: Editor | null, defs?: Y.Map<Record<string, unknown>>, sheet?: Y.Map<StyleDef>, notes?: Y.Map<NoteDef>) {
+export function useDocumentActions(editor: Editor | null, defs?: Y.Map<Record<string, unknown>>, sheet?: Y.Map<StyleDef>, notes?: Y.Map<NoteDef>, sources?: Y.Map<unknown>) {
 	const [fmt, setFmt] = useState<Fmt>(NONE);
 	// The look picked up by Format Painter, waiting for a selection to paint
 	const [painter, setPainter] = useState<Record<string, unknown> | null>(null);
@@ -115,6 +118,7 @@ export function useDocumentActions(editor: Editor | null, defs?: Y.Map<Record<st
 				color: typeof s.textColor === "string" && s.textColor !== "default" ? s.textColor : "",
 				highlight: typeof s.backgroundColor === "string" && s.backgroundColor !== "default" ? s.backgroundColor : "",
 				align: ((block.props?.textAlignment as Fmt["align"]) ?? "left") || "left",
+				direction: block.props?.direction === "rtl" || block.props?.direction === "ltr" ? block.props.direction : "",
 				style: styleName(block as { type: string; props?: { level?: number; styleId?: unknown } }, sheet),
 				list: type === "bulletListItem" ? "bullet" : type === "numberedListItem" ? "number" : type === "checkListItem" ? "check" : null,
 				canNest: editor.canNestBlock(),
@@ -122,6 +126,7 @@ export function useDocumentActions(editor: Editor | null, defs?: Y.Map<Record<st
 				hasSelection: editor.getSelectedText().length > 0,
 				inTable: type === "table",
 				inPicture: type === "image",
+				inShape: type === "image" && (parseShapeName(block.props?.name)?.kind ?? "line") !== "line",
 				tableStyle: type === "table" ? tableStyleOf(block.content) : "",
 				section: (() => {
 					const found = sectionStart(editor.document as unknown as AnyBlock[], block.id);
@@ -177,6 +182,8 @@ export function useDocumentActions(editor: Editor | null, defs?: Y.Map<Record<st
 				if (Object.keys(present).length > 0) e.removeStyles(present as never);
 				for (const b of targets(e)) e.updateBlock(b.id, { type: "paragraph", props: { textAlignment: "left" } } as never);
 			}),
+		// Pressing the direction a paragraph already has goes back to following the text
+		direction: (d: "rtl" | "ltr", now: string) => act((e) => targets(e).forEach((b) => e.updateBlock(b.id, { props: { direction: now === d ? "" : d } } as never))),
 		align: (a: Fmt["align"]) => act((e) => targets(e).forEach((b) => e.updateBlock(b.id, { props: { textAlignment: a } } as never))),
 		// A list kind switches the blocks to it, or back to plain paragraphs when they already are that kind
 		list: (kind: keyof typeof LISTS) => act((e) => targets(e).forEach((b) => e.updateBlock(b.id, { type: b.type === LISTS[kind] ? "paragraph" : LISTS[kind] } as never))),
@@ -345,7 +352,10 @@ export function useDocumentActions(editor: Editor | null, defs?: Y.Map<Record<st
 			act((e) => {
 				const b = e.getTextCursorPosition().block as unknown as AnyBlock;
 				if (b.type !== "image") return;
-				e.updateBlock(b.id, { props: { ...(change.width ? { previewWidth: change.width } : {}), ...(change.align ? { textAlignment: change.align } : {}), ...(change.alt !== undefined ? { name: change.alt } : {}), ...(change.wrap ? { wrap: change.wrap } : {}) } } as never);
+				// A new description must not remove the marker that makes the picture a shape
+				const shape = parseShapeName(b.props?.name);
+				const alt = shape && change.alt !== undefined ? shapeName(shape.kind, shape.color, change.alt) : change.alt;
+				e.updateBlock(b.id, { props: { ...(change.width ? { previewWidth: change.width } : {}), ...(change.align ? { textAlignment: change.align } : {}), ...(alt !== undefined ? { name: alt } : {}), ...(change.wrap ? { wrap: change.wrap } : {}) } } as never);
 			}),
 		// A footnote (or, with `end`, an endnote): a reference where the caret is, numbered by its place in the text, and its words kept beside the
 		// text; in the file it is a real note
@@ -369,6 +379,13 @@ export function useDocumentActions(editor: Editor | null, defs?: Y.Map<Record<st
 				const at = e.getTextCursorPosition().block;
 				e.insertBlocks([{ type: "heading", props: { level: 1 }, content: "Index" }, ...(words.length ? words.map((w) => ({ type: "paragraph", content: w })) : [{ type: "paragraph", content: "No entries yet. Select words and choose Mark Entry." }])] as never, at, "after");
 			}),
+		// A citation of a source, then every citation numbered again; both land in one undo step.
+		insertCitation: (id: string, text: string) =>
+			act((e) => {
+				e.insertInlineContent([{ type: "text", text, styles: { ...e.getActiveStyles(), contentControl: citationValue(id) } }] as never);
+				if (sources) refreshCitations(e.prosemirrorView, sources);
+			}),
+		updateCitations: () => act((e) => sources && refreshCitations(e.prosemirrorView, sources)),
 		// A mark for the words other parts of the document refer to
 		crossRef: (text: string) => act((e) => e.insertInlineContent([text])),
 		// Takes the look at the caret as the definition of the style the caret is in, and gives it to every block of that style
@@ -430,14 +447,34 @@ export function useDocumentActions(editor: Editor | null, defs?: Y.Map<Record<st
 					}
 				};
 				walk(e.document as unknown as AnyBlock[]);
+				if (!quiet && sources) refreshCitations(e.prosemirrorView, sources);
 				return n;
 			}),
 		// A shape drawn as a picture, after the block the caret is in
 		insertShape: (kind: ShapeKind, color: string) =>
 			act((e) => {
 				const url = drawShape(kind, color);
-				if (url) e.insertBlocks([{ type: "image", props: { url, name: `\uE010${kind}|${color}\uE011Shape`, caption: "", previewWidth: kind === "line" ? 240 : 200 } } as never], e.getTextCursorPosition().block, "after");
+				if (url) e.insertBlocks([{ type: "image", props: { url, name: shapeName(kind, color), caption: "", previewWidth: kind === "line" ? 240 : 200 } } as never], e.getTextCursorPosition().block, "after");
 			}),
+		// The shape the caret is in, drawn again in another colour at the same proportions; `hex` is empty for the colour a new shape has
+		fillShape: async (hex: string) => {
+			if (!editor) return;
+			const b = editor.getTextCursorPosition().block as unknown as AnyBlock;
+			const url = (b.props as { url?: string } | undefined)?.url;
+			const shape = parseShapeName(b.props?.name);
+			if (b.type !== "image" || !url || !shape || shape.kind === "line") return;
+			const img = new Image();
+			img.src = url;
+			try {
+				await img.decode();
+			} catch {
+				return;
+			}
+			const color = hex ? `#${hex}` : SHAPE_FILL;
+			const next = drawShape(shape.kind, color, 240, (240 * img.naturalHeight) / img.naturalWidth || 140);
+			if (next) editor.updateBlock(b.id, { props: { url: next, name: shapeName(shape.kind, color, shape.words) } } as never);
+			done();
+		},
 		// The picture the caret is in, cropped
 		cropPicture: async (mode: CropMode) => {
 			if (!editor) return;
@@ -445,7 +482,9 @@ export function useDocumentActions(editor: Editor | null, defs?: Y.Map<Record<st
 			const url = (b.props as { url?: string } | undefined)?.url;
 			if (b.type !== "image" || !url) return;
 			const next = await cropImage(url, mode);
-			if (next) editor.updateBlock(b.id, { props: { url: next } } as never);
+			// A cropped shape is only a picture: with the marker, the file would draw the whole shape again
+			const shape = parseShapeName(b.props?.name);
+			if (next) editor.updateBlock(b.id, { props: { url: next, ...(shape ? { name: shape.words } : {}) } } as never);
 			done();
 		},
 		insertImage: (url: string, name: string) =>

@@ -5,6 +5,7 @@ import { ChatContext, NONE } from "@/store/chat/ChatContext";
 import type { LogEntry } from "@/features/chat/lib/entries";
 import { mockIPC } from "@tauri-apps/api/mocks";
 import { useEffect, useMemo, useState } from "react";
+import { MemoryRouter, useLocation } from "react-router-dom";
 import { Awareness } from "y-protocols/awareness";
 import * as Y from "yjs";
 
@@ -13,9 +14,25 @@ import { setFontFactors } from "@/features/office/documents/lib/fontMetrics";
 import SheetWorkspace from "@/features/office/sheets/components/SheetWorkspace";
 import SlideWorkspace from "@/features/office/slides/components/SlideWorkspace";
 import { readWorkbookForFile, type SheetIn } from "@/features/office/sheets/lib/sheet";
+import { NotificationProvider, useNotifications } from "@/store/notifications/NotificationContext";
 import { P2PContext } from "@/store/p2p/P2PContext";
 import type { CollabDoc } from "@/hooks/useCollabDoc";
 
+// ?extras adds links, action items, an RTL paragraph and an image without a description, for driving Review > Make Tasks and the Accessibility dialog
+const EXTRAS: Record<string, string> = {
+	links: `<p>Links: [[task:t1]] [[card:c1]] [[file:notes/Known Note.md]] [[Roadmap]]</p>`,
+	action: `<p>Action: call the vendor</p>`,
+	todo: `<p>TODO: send the invoice</p>`,
+	check: `<p>check item one</p>`, // made a checklist item with the ribbon button; checkbox HTML hangs tryParseHTMLToBlocks
+	rtl: `<p>שלום עולם</p>`,
+	skip: `<h4>Skipped heading</h4>`,
+	arabic: `<p>مرحبا بالعالم</p>`,
+	link: `<p><a href="https://example.com/x">click here</a></p>`,
+	img: `<p><img src="data:image/gif;base64,R0lGODlhAQABAIAAAP///wAAACH5BAEAAAAALAAAAAABAAEAAAICRAEAOw==" width="60" height="40"></p>`,
+	table: `<table><tr><td>No</td><td>Header</td></tr><tr><td>a</td><td>b</td></tr></table>`,
+};
+// ?extras=links,rtl,...  (or ?extras for all)
+const extras = () => { const e = new URLSearchParams(location.search).get("extras"); return e === null ? "" : Object.entries(EXTRAS).filter(([k]) => !e || e.split(",").includes(k)).map(([, v]) => v).join(""); };
 const SAMPLE = `<h1 style="text-align:center">Centered Title</h1><p style="text-align:center">Centered paragraph</p><p style="text-align:right">Right paragraph</p>
 <h1><span style="color:#0f4761;font-size:20pt;font-family:'Aptos Display'">Quarterly Review</span></h1>
 <p><span style="font-family:'Georgia';font-size:14pt;color:#C00000">Georgia red 14pt</span> <span style="font-family:'Courier New'">Courier</span></p>
@@ -26,7 +43,7 @@ const SAMPLE = `<h1 style="text-align:center">Centered Title</h1><p style="text-
 <ol><li>Hire two engineers</li><li>Move the data to the new region</li><li>Review pricing</li></ol>
 <table><tr><th>Team</th><th>Goal</th><th>Status</th></tr><tr><td>Platform</td><td>99.9% uptime</td><td>On track</td></tr><tr><td>Growth</td><td>+10% signups</td><td>Ahead</td></tr></table>
 <p>Thanks to everyone who contributed to this quarter.</p>
-<p><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAKAAAABkCAIAAACO1KzYAAABDklEQVR42u3TMQ1AIQxFUeQw/7lKEIGmP6MEJehABXnLSe7epKdtuyrSWT1S/SPSN3ekBhgwYMCAAQMGDBgwYMCAAQMGDBgwYMCAAQMGDBgwYMCAAQMGDBgwYMCAAQMGDBgwYMCAAQMGDBgwYMCAAQMGDBgwYMCAAQMGDBgwYMCAAQMGDBgwYMCAAQMGDBgwYMCAAQMGDBgw4IfAqcGpRacOK/VIgAEDBgwYMGDAgAEDBgwYMGDAgAEDBgwYMGDAgAEDBgwYMGDAgAEDBgwYMGDAgAEDBgwYMGDAgAEDBgwYMGDAgAEDBgwYMGDAgAEDBgwYMGDAgAEDBgwYMGDAgAEDBgwYMGDAgAEDfgh8AQV3TNoATTfMAAAAAElFTkSuQmCC" alt="Sample gradient" width="160" height="100"></p>`;
+<p><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAKAAAABkCAIAAACO1KzYAAABDklEQVR42u3TMQ1AIQxFUeQw/7lKEIGmP6MEJehABXnLSe7epKdtuyrSWT1S/SPSN3ekBhgwYMCAAQMGDBgwYMCAAQMGDBgwYMCAAQMGDBgwYMCAAQMGDBgwYMCAAQMGDBgwYMCAAQMGDBgwYMCAAQMGDBgwYMCAAQMGDBgwYMCAAQMGDBgwYMCAAQMGDBgwYMCAAQMGDBgw4IfAqcGpRacOK/VIgAEDBgwYMGDAgAEDBgwYMGDAgAEDBgwYMGDAgAEDBgwYMGDAgAEDBgwYMGDAgAEDBgwYMGDAgAEDBgwYMGDAgAEDBgwYMGDAgAEDBgwYMGDAgAEDBgwYMGDAgAEDfgh8AQV3TNoATTfMAAAAAElFTkSuQmCC" alt="Sample gradient" width="160" height="100"></p>${extras()}`;
 
 const SHEETS: SheetIn[] = [
 	{
@@ -53,6 +70,17 @@ const SHEETS: SheetIn[] = [
 	{ name: "Notes", cells: { A1: "Second sheet" } },
 ];
 
+// ?noautofill: BUG WORKAROUND for driving checklists. lib/security.ts sets autocomplete="off" on every new <input>, including the checkbox of a
+// checklist item inside the editor; ProseMirror reads that as an edit, redraws the item, and the page freezes. Without this flag the lab freezes
+// the same way the app does when a checklist item is made.
+if (new URLSearchParams(location.search).has("noautofill")) {
+	const set = Element.prototype.setAttribute;
+	Element.prototype.setAttribute = function (this: Element, name: string, value: string) {
+		if (name === "autocomplete" && this.closest("[contenteditable]")) return;
+		return set.call(this, name, value);
+	};
+}
+
 // ?perf: every stretch of more than 50 ms the page could not answer in, from the start, in window.__long
 if (new URLSearchParams(location.search).has("perf")) {
 	const long: { at: number; ms: number }[] = ((window as unknown as { __long: unknown }).__long = []) as never;
@@ -64,6 +92,38 @@ async function viaLab(cmd: string, args: unknown) {
 	const j = (await r.json()) as { ok?: unknown; err?: string };
 	if (j.err) throw new Error(j.err);
 	return j.ok;
+}
+
+// A fake workspace for [[links]]: one note, the open document, and one other document that links back to it
+export const LAB_DOC = "office/documents/Quarterly Review.docx";
+const LAB_FILES: Record<string, string> = {
+	"notes/Known Note.md": "A note that exists.",
+	[LAB_DOC]: "",
+	"office/documents/Roadmap.docx": "Next steps. See [[Quarterly Review]] for the numbers.",
+};
+const dir = (sub: string) => Object.keys(LAB_FILES).filter((p) => p.startsWith(`${sub}/`));
+// Paths have a leading slash, as the backend gives them (filesystem.rs: format!("/{}/{}", ..))
+const labFile = (p: string) => ({ name: p.split("/").pop()!, path: `/${p}`, size: 1, is_dir: false });
+export function labWorkspace(cmd: string, args: Record<string, string>): unknown {
+	if (cmd === "list_workspace_files") return dir(args.subdir).map(labFile);
+	if (cmd === "search_workspace_files") return Object.keys(LAB_FILES).map((p) => ({ ...labFile(p), body: "" }));
+	if (cmd === "office_file_lines") return [LAB_FILES[args.relPath] ?? ""];
+	if (cmd === "read_workspace_file") return LAB_FILES[args.relPath] ?? "";
+	// Tasks (Make Task / Make Tasks): kept in window.__labTasks
+	if (cmd === "create_task") {
+		const { task } = (args as unknown as { request: { task: unknown } }).request;
+		((window as unknown as { __labTasks?: unknown[] }).__labTasks ??= []).push(task);
+		return task;
+	}
+	// One saved version, so Version History > Restore can be tried (window.__labRestored counts restores)
+	if (cmd === "list_file_versions") return [{ id: 1, path: args.relPath, hash: "h1", size: 10, source: "save", label: null, author: null, createdAt: new Date(Date.now() - 3600_000).toISOString() }];
+	if (cmd === "read_file_version") return "Older text";
+	if (cmd === "restore_file_version") {
+		const w = window as unknown as { __labRestored?: number };
+		w.__labRestored = (w.__labRestored ?? 0) + 1;
+		return LAB_DOC;
+	}
+	return undefined;
 }
 
 // A chat that lives in this page, so comments can be tried without a workspace
@@ -89,10 +149,22 @@ function LabChat({ children }: { children: React.ReactNode }) {
 	return <ChatContext.Provider value={value}>{children}</ChatContext.Provider>;
 }
 
-export default function Lab({ which }: { which: string }) {
+export default function Lab(p: { which: string }) {
+	return (
+		<MemoryRouter>
+			<NotificationProvider><LabInner {...p} /></NotificationProvider>
+		</MemoryRouter>
+	);
+}
+
+function LabInner({ which }: { which: string }) {
 	useEffect(() => {
-		mockIPC((cmd, args) => viaLab(cmd, args));
+		mockIPC((cmd, args) => labWorkspace(cmd, args as Record<string, string>) ?? viaLab(cmd, args));
 	}, []);
+	// window.__labLocation: where the MemoryRouter is, for checking what a [[link]] opened
+	(window as unknown as { __labNotices: string[] }).__labNotices = useNotifications().items.map((n) => n.text);
+	const here = useLocation();
+	(window as unknown as { __labLocation: string }).__labLocation = here.pathname + here.search;
 	const base = useMemo(() => {
 		const doc = new Y.Doc();
 		(window as unknown as { __labSave: (drop?: string) => void }).__labSave = (drop) => {
@@ -146,7 +218,8 @@ export default function Lab({ which }: { which: string }) {
 	if (which !== "documents") return <p className="p-6">The lab has no “{which}” yet.</p>;
 	return (
 		<P2PContext.Provider value={{ publishDataChange: () => {}, setMyPresence: () => {} } as never}><LabChat><div style={{ height: new URLSearchParams(location.search).get("h") ?? "100vh" }}>
-			<DocumentWorkspace canComment
+			<DocumentWorkspace canComment history={{ workspacePath: "/lab", rel: LAB_DOC }}
+					find={new URLSearchParams(location.search).get("find") ?? undefined}
 				collab={collab}
 				fileLayout={(opened as unknown as { layout?: never } | null)?.layout}
 				sourceId={(opened as unknown as { sourceId?: string } | null)?.sourceId}

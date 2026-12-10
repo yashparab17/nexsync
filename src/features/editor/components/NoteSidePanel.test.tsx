@@ -6,7 +6,11 @@ const files: Record<string, string> = {
 	"notes/Budget.md": "Costs. Back to [[plan]].",
 	"notes/Ideas.md": "Nothing linked.",
 };
-vi.mock("@/lib/tauri", () => ({ readWorkspaceFile: vi.fn(async (_root: string, rel: string) => files[rel] ?? "") }));
+vi.mock("@/lib/tauri", () => ({
+	readWorkspaceFile: vi.fn(async (_root: string, rel: string) => files[rel] ?? ""),
+	searchWorkspaceFiles: vi.fn(async () => [{ name: "Spec.docx", path: "/office/documents/Spec.docx", size: 0, body: "" }]),
+}));
+vi.mock("@/features/office/lib/api", () => ({ officeFileLines: vi.fn(async () => ["Cites [[Plan]]"]) }));
 
 import NoteSidePanel from "@/features/editor/components/NoteSidePanel";
 
@@ -43,6 +47,13 @@ describe("NoteSidePanel", () => {
 		fireEvent.click(await screen.findByRole("button", { name: "Budget" }));
 		expect(onOpenNote).toHaveBeenCalledWith("/notes/Budget.md");
 		expect(screen.queryByRole("button", { name: "Ideas" })).toBeNull();
+	});
+
+	it("lists a Document that links here and opens it", async () => {
+		const onOpenDocument = vi.fn();
+		render(<NoteSidePanel workspacePath="/w" current={notes[0]} notes={notes} text="" onOpenNote={vi.fn()} onOpenDocument={onOpenDocument} onGoToLine={vi.fn()} />);
+		fireEvent.click(await screen.findByRole("button", { name: "Spec" }));
+		expect(onOpenDocument).toHaveBeenCalledWith("office/documents/Spec.docx");
 	});
 
 	it("explains each empty section", () => {

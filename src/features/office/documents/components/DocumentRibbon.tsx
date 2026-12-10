@@ -4,6 +4,8 @@ import {
 	AlignJustify,
 	AlignLeft,
 	AlignRight,
+	PilcrowLeft,
+	PilcrowRight,
 	Bold,
 	CalendarDays,
 	ClipboardPaste,
@@ -53,6 +55,7 @@ import {
 	AlignVerticalSpaceAround,
 	CaseSensitive,
 	Paintbrush,
+	PaintBucket,
 	Pilcrow,
 	Moon,
 	Focus,
@@ -73,8 +76,9 @@ import { WORD_ID } from "@/features/office/documents/lib/documentStyles";
 import { parseSection } from "@/features/office/documents/lib/documentSections";
 import { type StyleDef } from "@/features/office/documents/lib/documentStyles";
 import { RESTRICTIONS, type Restriction } from "@/features/office/documents/lib/documentRestrict";
-import { Big, Choice, ColorButton, Gallery, GridPicker, Group, MenuItem, MenuTitle, Row, Rows, Sep, Small } from "@/features/office/shared/Ribbon";
+import { Big, Choice, ColorButton, Gallery, GridPicker, Group, MenuItem, MenuTitle, Palette, Row, Rows, Sep, Small } from "@/features/office/shared/Ribbon";
 import { type CaseKind, FONTS, HIGHLIGHTS, MARGINS, PALETTE, PAPER, SIZES, STYLES, type MarginName, type PageSetup, type PaperName, type StyleId } from "@/features/office/documents/lib/documentFormat";
+import { SHAPE_FILL } from "@/features/office/documents/lib/documentObjects";
 import ReferencesRibbon, { TextForm, type ReferencesProps } from "@/features/office/documents/components/ReferencesRibbon";
 import type { Fmt, useDocumentActions } from "@/features/office/documents/components/useDocumentActions";
 
@@ -126,6 +130,9 @@ export interface RibbonProps {
 	copyOutline: () => void;
 	makeTask: () => void;
 	taskMade: boolean;
+	makeTasks: () => void;
+	// "Made 3 tasks" or "No action items" for a moment after Make Tasks
+	tasksNote: string;
 	restrict: { value: Restriction; canSet: boolean; set: (r: Restriction) => void };
 	// Lock the section the caret is in, so only an Owner or Admin changes it
 	sectionLock: { canSet: boolean; locked: boolean; toggle: () => void };
@@ -208,6 +215,9 @@ export default function DocumentRibbon(p: RibbonProps) {
 							<Small icon={AlignCenter} title="Center" active={fmt.align === "center"} disabled={ro} onPress={() => a.align("center")} />
 							<Small icon={AlignRight} title="Align right" active={fmt.align === "right"} disabled={ro} onPress={() => a.align("right")} />
 							<Small icon={AlignJustify} title="Justify" active={fmt.align === "justify"} disabled={ro} onPress={() => a.align("justify")} />
+							<Sep />
+							<Small icon={PilcrowLeft} title="Left-to-right text direction" active={fmt.direction === "ltr"} disabled={ro} onPress={() => a.direction("ltr", fmt.direction)} />
+							<Small icon={PilcrowRight} title="Right-to-left text direction" active={fmt.direction === "rtl"} disabled={ro} onPress={() => a.direction("rtl", fmt.direction)} />
 							<Sep />
 							<Small
 								icon={StretchHorizontal}
@@ -352,11 +362,12 @@ export default function DocumentRibbon(p: RibbonProps) {
 											["line", "Line"],
 										] as const
 									).map(([k, label]) => (
-										<MenuItem key={k} label={label} onPress={() => a.insertShape(k, "#9DC3E6")} />
+										<MenuItem key={k} label={label} onPress={() => a.insertShape(k, SHAPE_FILL)} />
 									))}
 								</>
 							}
 						/>
+						<Small icon={PaintBucket} label="Shape Fill" title="The colour of the shape the caret is in" disabled={ro || !fmt.inShape} menu={<Palette colors={PALETTE} none="Default Blue" onPick={(hex) => void a.fillShape(hex)} />} />
 					</Rows>
 				</Group>
 				<Group label="Links">
@@ -603,6 +614,7 @@ export default function DocumentRibbon(p: RibbonProps) {
 						<Small icon={ChevronRight} label="Next Comment" disabled={!p.comments.count} onPress={p.comments.next} />
 					</Rows>
 					<Big icon={ListTodo} label={p.taskMade ? "Task Made" : "Make Task"} title="Turn the selected words into a task in the workspace, with a comment that points to it" disabled={!fmt.hasSelection} onPress={p.makeTask} />
+					<Big icon={ListTodo} label={p.tasksNote || "Make Tasks"} title="Turn each unchecked checklist item and each Action:/TODO: line into a task, with a link back" disabled={p.readOnly} onPress={p.makeTasks} />
 				</Group>
 				<Group label="Tracking">
 					<Big icon={PenLine} label="Track Changes" title="What you type and delete is marked, for others to accept or reject" disabled={p.readOnly} active={p.review.suggesting} onPress={p.review.toggle} />

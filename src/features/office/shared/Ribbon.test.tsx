@@ -29,6 +29,18 @@ describe("the ribbon", () => {
 		expect(home.getAttribute("aria-selected")).toBe("true");
 	});
 
+	it("has tab, tablist and tabpanel roles that point at each other, and a name on every button", () => {
+		render(<Frame />);
+		expect(screen.getByRole("tablist", { name: "Ribbon tabs" })).toBeTruthy();
+		const home = screen.getByRole("tab", { name: "Home" });
+		expect(screen.getByRole("tab", { name: "Insert" }).getAttribute("aria-selected")).toBe("false");
+		expect(screen.getByRole("tab", { name: "Insert" }).getAttribute("tabindex")).toBe("-1");
+		const panel = screen.getByRole("tabpanel", { name: "Home" });
+		expect(home.getAttribute("aria-controls")).toBe(panel.id);
+		expect(screen.getByRole("toolbar", { name: "Quick access" })).toBeTruthy();
+		for (const b of screen.getAllByRole("button")) expect((b.getAttribute("aria-label") ?? b.textContent ?? "").trim()).not.toBe("");
+	});
+
 	it("collapses with Ctrl+F1 and remembers it", () => {
 		const { unmount } = render(<Frame />);
 		expect(screen.getByRole("button", { name: "Button of home" })).toBeTruthy();

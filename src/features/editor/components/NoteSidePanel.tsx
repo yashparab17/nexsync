@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { ArrowUpRight, Link2, ListTree } from "@/components/animate-icons";
 
 import { extractHeadings, extractLinks, findBacklinks, noteTitle, resolveLink, type NoteRef } from "@/features/notes/lib/links";
+import { readDocuments, workspaceDocuments } from "@/features/office/documents/lib/documentLinks";
 import { readWorkspaceFile } from "@/lib/tauri";
 
 // Backlinks read every other note, so a very large workspace is only partly searched
@@ -16,6 +17,8 @@ interface NoteSidePanelProps {
 	// The note as it is being edited, so the outline and links follow the typing
 	text: string;
 	onOpenNote: (path: string) => void;
+	// Opens a Document (workspace-relative path) that links here; without it Documents are not searched
+	onOpenDocument?: (path: string) => void;
 	onGoToLine: (line: number) => void;
 }
 
@@ -31,10 +34,11 @@ function Section({ icon, title, children }: { icon: React.ReactNode; title: stri
 	);
 }
 
-export default function NoteSidePanel({ workspacePath, current, notes, text, onOpenNote, onGoToLine }: NoteSidePanelProps) {
+export default function NoteSidePanel({ workspacePath, current, notes, text, onOpenNote, onOpenDocument, onGoToLine }: NoteSidePanelProps) {
 	const headings = useMemo(() => extractHeadings(text), [text]);
 	const links = useMemo(() => extractLinks(text), [text]);
 	const [backlinks, setBacklinks] = useState<NoteRef[]>([]);
+	const [docLinks, setDocLinks] = useState<NoteRef[]>([]);
 
 	// What other notes say is read from disk when the note or the list of notes changes, not on every keystroke
 	const noteKey = notes.map((n) => n.path).join("|");
@@ -48,12 +52,20 @@ export default function NoteSidePanel({ workspacePath, current, notes, text, onO
 		).then((all) => {
 			if (live) setBacklinks(findBacklinks(current, all));
 		});
+		// ponytail: Documents are scanned from their saved files (at most MAX_FILES), not their live text
+		if (onOpenDocument) {
+			void workspaceDocuments(workspacePath)
+				.then((docs) => readDocuments(workspacePath, docs))
+				.then((all) => live && setDocLinks(findBacklinks(current, all)))
+				.catch(() => {});
+		}
 		return () => {
 			live = false;
 		};
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [workspacePath, noteKey, current.path]);
 
+	const none = backlinks.length === 0 && docLinks.length === 0;
 	const empty = (message: string) => <p className="text-xs text-muted-foreground">{message}</p>;
 	const rowClass = "flex w-full cursor-pointer items-center gap-1 truncate px-2 py-1 text-left text-xs hover:bg-muted";
 
@@ -94,13 +106,20 @@ export default function NoteSidePanel({ workspacePath, current, notes, text, onO
 			</Section>
 
 			<Section icon={<ArrowUpRight className="size-3 rotate-180" />} title="Linked from">
-				{backlinks.length === 0
+				{none
 					? empty("No other note links here yet.")
-					: backlinks.map((note) => (
-							<button key={note.path} type="button" onClick={() => onOpenNote(note.path)} className={rowClass}>
-								<span className="truncate">{noteTitle(note.name)}</span>
-							</button>
-						))}
+					: [
+							...backlinks.map((note) => (
+								<button key={note.path} type="button" onClick={() => onOpenNote(note.path)} className={rowClass}>
+									<span className="truncate">{noteTitle(note.name)}</span>
+								</button>
+							)),
+							...docLinks.map((doc) => (
+								<button key={doc.path} type="button" onClick={() => onOpenDocument?.(doc.path)} className={rowClass}>
+									<span className="truncate">{noteTitle(doc.name)}</span>
+								</button>
+							)),
+						]}
 			</Section>
 		</aside>
 	);

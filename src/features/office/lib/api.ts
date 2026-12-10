@@ -5,6 +5,7 @@ import { invoke } from "@tauri-apps/api/core";
 import type { ImportAnswer, OfficeInspect, OfficeLayout } from "@/features/office/types";
 import type { ChartPrim, SheetIn, SheetOut } from "@/features/office/sheets/lib/sheet";
 import type { Frame } from "@/features/office/slides/lib/deck";
+import { rasterizeSvgPictures } from "@/features/office/lib/svgPictures";
 
 // Opens a document file of the workspace (.docx, .odt, .rtf, .md, .html, .txt) as HTML for the editor, with what it holds
 export function officeImport(path: string, rel: string, password?: string | null): Promise<ImportAnswer> {
@@ -20,7 +21,7 @@ export function officeVersionLines(path: string, id: number, ext: string): Promi
 }
 // Writes the editor's HTML as the file `dest` names (.docx, .odt, .rtf, .md, .html, .txt, .tex); `author` empty leaves the file unnamed
 export function officeExport(path: string, dest: string, html: string, title: string, author: string, layout?: OfficeLayout | null, sourceId?: string | null, password?: string | null): Promise<number> {
-	return invoke("office_export", { path, dest, html, title, author, layout: layout ?? null, sourceId: sourceId ?? null, password: password || null });
+	return rasterizeSvgPictures(html).then((drawn) => invoke<number>("office_export", { path, dest, html: drawn, title, author, layout: layout ?? null, sourceId: sourceId ?? null, password: password || null }));
 }
 export function officeInspect(path: string, rel: string): Promise<OfficeInspect> {
 	return invoke("office_inspect", { path, rel });

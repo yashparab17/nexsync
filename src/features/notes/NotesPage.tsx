@@ -538,6 +538,7 @@ export default function NotesPage() {
 								docId={rel(selected.path)}
 								notes={notes}
 								onOpenNote={openNote}
+								onOpenDocument={(rel) => navigate(`/workspace/office/documents?open=${encodeURIComponent(rel)}`)}
 								onTextChange={(text) => shareText(selected.path, text)}
 							/>
 						)

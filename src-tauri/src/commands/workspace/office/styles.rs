@@ -464,6 +464,43 @@ pub fn settle(doc: &mut Document, chosen: &[(usize, String, Option<String>)]) {
     }
 }
 
+// ---- Direction -------------------------------------------------------------------------------------------------------------------------
+//
+// A paragraph the editor set right to left (or left to right) carries `data-direction` (or `dir`) on its tag. The HTML reader drops that, so
+// [`mark_directions`] puts `U+E00E` (right to left) or `U+E00F` (left to right) first in the paragraph's text before the HTML is read,
+// [`take_direction_markers`] takes them off again, and [`settle_directions`] sets `w:bidi` on the finished paragraphs.
+
+const RTL: char = '\u{E00E}';
+const LTR: char = '\u{E00F}';
+
+/// The editor's HTML with a direction marker at the start of each paragraph, heading and list item that has a direction
+pub fn mark_directions(html: &str) -> std::borrow::Cow<'_, str> {
+    static TAG: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new(r#"<(?:p|h[1-6]|li)\b[^>]*?\s(?:data-direction|dir)="(rtl|ltr)"[^>]*>(?:\s*<p\b[^>]*>)?"#).unwrap());
+    TAG.replace_all(html, |c: &regex::Captures| format!("{}{}", &c[0], if &c[1] == "rtl" { RTL } else { LTR }))
+}
+
+/// Takes the direction markers off the paragraphs of a document read from the editor's HTML: (place, right to left)
+pub fn take_direction_markers(doc: &mut Document) -> Vec<(super::notes::Place, bool)> {
+    let mut found = Vec::new();
+    paragraphs_mut(doc, &mut |place, p| {
+        if let Some(c) = p.text.chars().next().filter(|c| matches!(*c, RTL | LTR)) {
+            found.push((place, c == RTL));
+            cut(p, 0, c.len_utf8());
+        }
+    });
+    found
+}
+
+/// Sets the direction the person chose on the paragraphs of the finished document
+pub fn settle_directions(doc: &mut Document, found: &[(super::notes::Place, bool)]) {
+    for (place, rtl) in found {
+        if let Some(p) = super::notes::para_mut(doc, place) {
+            p.props.bidi = Some(*rtl);
+            p.rev = wordcraft_doc::para::next_rev();
+        }
+    }
+}
+
 // ---- Letters and tables --------------------------------------------------------------------------------------------------------------------
 //
 // A range of text in a character style is wrapped in the editor's HTML as `U+E006 id U+E007 ... U+E008`. A table in a table style carries

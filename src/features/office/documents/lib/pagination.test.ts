@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { paginate } from "@/features/office/documents/lib/pagination";
+import { pageInView, paginate } from "@/features/office/documents/lib/pagination";
 
 describe("paginate", () => {
 	// A page holds 100 of text and 20 lies between one page's text and the next's
@@ -46,12 +46,17 @@ describe("paginate", () => {
 	});
 
 	it("needs only the first line of the next block on the heading's page, across headings in a row", () => {
-		// Two headings (70 to 90) and a long list whose first line ends at 100: that fits, so nothing moves
-		const fits = paginate([{ top: 0, height: 70 }, { top: 70, height: 10, keepNext: true }, { top: 80, height: 10, keepNext: true }, { top: 90, height: 60, first: 10 }], room, gap);
+		// Two headings (70 to 90) and a block longer than a page whose first line ends at 100: that fits, so nothing moves
+		const fits = paginate([{ top: 0, height: 70 }, { top: 70, height: 10, keepNext: true }, { top: 80, height: 10, keepNext: true }, { top: 90, height: 160, first: 10 }], room, gap);
 		expect(fits.push.slice(0, 3)).toEqual([0, 0, 0]);
 		// With its first line ending at 105 it does not, and both headings move with it
-		const moves = paginate([{ top: 0, height: 75 }, { top: 75, height: 10, keepNext: true }, { top: 85, height: 10, keepNext: true }, { top: 95, height: 60, first: 10 }], room, gap);
+		const moves = paginate([{ top: 0, height: 75 }, { top: 75, height: 10, keepNext: true }, { top: 85, height: 10, keepNext: true }, { top: 95, height: 160, first: 10 }], room, gap);
 		expect(moves.push.slice(0, 3)).toEqual([0, 45, 0]);
+	});
+
+	it("moves a heading with a paragraph that cannot be split, though its first line would fit", () => {
+		const r = paginate([{ top: 0, height: 70 }, { top: 70, height: 10, keepNext: true }, { top: 80, height: 40, first: 20 }], room, gap);
+		expect(r.push).toEqual([0, 50, 0]);
 	});
 
 	it("lets a block taller than a page run over, and handles no blocks", () => {
@@ -65,5 +70,39 @@ describe("paginate", () => {
 		expect(r.push).toEqual([30, 0, 50]);
 		expect(r.pages).toBe(2);
 		expect(paginate([{ top: 0, height: 10 }, { top: 10, height: 10, breakBefore: true }], room, gap).push).toEqual([0, 110]);
+	});
+});
+
+describe("paginate with sections", () => {
+	const portrait = { room: 100, before: 10, after: 10 };
+	const landscape = { room: 60, before: 5, after: 15 };
+
+	it("gives each page the height and margins of its section", () => {
+		const r = paginate(
+			[
+				{ top: 0, height: 80, page: portrait },
+				{ top: 80, height: 40, page: landscape, breakBefore: true },
+				{ top: 120, height: 30, page: landscape },
+			],
+			100,
+			20,
+		);
+		// Page two starts at 100 + 10 + 5; its 60 does not hold the third block too, which goes to 115 + 60 + 15 + 5
+		expect(r.push).toEqual([0, 35, 40]);
+		expect(r.pages).toBe(3);
+		expect(r.sheets).toEqual([portrait, landscape, landscape]);
+	});
+
+	it("leaves a page blank so an odd section starts on an odd page", () => {
+		const r = paginate([{ top: 0, height: 10, page: portrait }, { top: 10, height: 10, page: landscape, breakBefore: "odd" }], 100, 20);
+		// Page two is a blank one like page one (starting at 120), and page three starts at 120 + 100 + 10 + 5
+		expect(r.push).toEqual([0, 225]);
+		expect(r.sheets).toEqual([portrait, portrait, landscape]);
+	});
+});
+
+describe("pageInView", () => {
+	it("counts the next page from half way past pages of different heights", () => {
+		expect([0, 59, 60, 224, 225].map((y) => pageInView([100, 190, 100], y, 20))).toEqual([1, 1, 2, 2, 3]);
 	});
 });

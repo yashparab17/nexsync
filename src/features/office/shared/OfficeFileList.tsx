@@ -168,6 +168,15 @@ export function OfficeFileDialogs({ kind, files, templates }: { kind: OfficeKind
 										{t.label}
 									</option>
 								))}
+								{files.team.length > 0 && (
+									<optgroup label="Team templates">
+										{files.team.map((t) => (
+											<option key={t.id} value={t.id}>
+												{t.label}
+											</option>
+										))}
+									</optgroup>
+								)}
 							</select>
 						)}
 						{bad && <FieldError>{bad}</FieldError>}

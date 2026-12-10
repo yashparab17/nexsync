@@ -63,6 +63,8 @@ export const listLevelsPlugin = new Plugin({
 
 export type ShapeKind = "rect" | "round" | "ellipse" | "triangle" | "arrow" | "line";
 
+export const SHAPE_FILL = "#9DC3E6";
+
 // A shape drawn on a canvas and returned as a PNG picture (a document picture, so it travels in the file)
 export function drawShape(kind: ShapeKind, color: string, w = 240, h = 140): string {
 	const scale = 2;
@@ -95,6 +97,14 @@ export function drawShape(kind: ShapeKind, color: string, w = 240, h = 140): str
 	if (kind !== "line") g.fill();
 	g.stroke();
 	return c.toDataURL("image/png");
+}
+
+// A shape picture's name: the marker `wrap.rs` reads (the file's preset shape and fill), then the person's description
+export const shapeName = (kind: ShapeKind, color: string, words = "Shape") => `\uE010${kind}|${color}\uE011${words}`;
+
+export function parseShapeName(name: unknown): { kind: ShapeKind; color: string; words: string } | null {
+	const m = typeof name === "string" ? /^\uE010(rect|round|ellipse|triangle|arrow|line)\|(#[0-9a-fA-F]{6})\uE011([\s\S]*)$/.exec(name) : null;
+	return m ? { kind: m[1] as ShapeKind, color: m[2], words: m[3] } : null;
 }
 
 // ── crop ──
